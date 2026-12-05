@@ -14,6 +14,26 @@ class MetaError(RuntimeError):
     pass
 
 
+def linked_ig_id(settings) -> str:
+    """The Instagram Business account the Facebook Page is actually linked to ('' if none/unknown)."""
+    try:
+        r = http.request("GET", f"https://graph.facebook.com/{settings.graph_version}/{settings.page_id}",
+                         params={"fields": "instagram_business_account", "access_token": settings.meta_token},
+                         timeout=30, retries=1)
+        return str(((r.json() or {}).get("instagram_business_account") or {}).get("id", ""))
+    except Exception:
+        return ""
+
+
+def resolve_ig_user_id(settings) -> str:
+    """Use the Page's linked Instagram account. If IG_USER_ID disagrees (a common setup slip), the Page wins."""
+    linked = linked_ig_id(settings)
+    if linked and linked != settings.ig_user_id:
+        log.warning("IG_USER_ID secret doesn't match the Instagram account linked to the Page; using the linked one (%s)", linked)
+        settings.ig_user_id = linked
+    return settings.ig_user_id
+
+
 class Meta:
     def __init__(self, settings, usage) -> None:
         self.s = settings

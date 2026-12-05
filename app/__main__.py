@@ -18,7 +18,11 @@ def build(args):
     from .storage import Media
     from .telegram_bot import Bot
 
+    from .meta import resolve_ig_user_id
+
     s = Settings(dry_run=args.dry_run)
+    if s.meta_token and s.page_id:
+        resolve_ig_user_id(s)
     store = open_store(s, args.local)
     bot = Bot(s.telegram_token, s.telegram_chat_id, dry_run=args.dry_run)
     media = Media(s)
@@ -37,7 +41,7 @@ def cmd_check(args) -> int:
         print(f"{'✅' if good else '❌'} {what}{': ' + detail if detail else ''}")
 
     miss = s.missing()
-    line(not miss, "secrets present", ", ".join(miss) if miss else "all 10")
+    line(not miss, "secrets present", ", ".join(miss) if miss else "all required")
     try:
         r = http.request("GET", f"https://api.telegram.org/bot{s.telegram_token}/getMe", retries=1)
         line(r.json().get("ok", False), "Telegram bot", "@" + r.json().get("result", {}).get("username", "?"))
@@ -77,7 +81,14 @@ def cmd_check(args) -> int:
         d = r.json()
         ig = (d.get("instagram_business_account") or {}).get("id", "")
         line(r.status_code == 200, "Facebook Page", d.get("name") or (d.get("error") or {}).get("message", "")[:150])
-        line(ig == s.ig_user_id, "Instagram linked", "IG_USER_ID matches" if ig == s.ig_user_id else f"Page says {ig or 'none'}")
+        if not ig:
+            line(False, "Instagram linked", "the Page has no Instagram Business account linked (SETUP.md step 6a)")
+        elif ig == s.ig_user_id:
+            line(True, "Instagram linked", "IG_USER_ID matches")
+        else:
+            line(True, "Instagram linked", f"using the Page's account {ig}. Your IG_USER_ID secret "
+                 f"({s.ig_user_id or 'empty'}) is different; set it to {ig} or delete it")
+            s.ig_user_id = ig
         r = http.request("GET", f"{base}/{s.ig_user_id}/content_publishing_limit",
                          params={"fields": "quota_usage,config", "access_token": s.meta_token}, retries=1)
         line(r.status_code == 200, "Instagram publishing permission",

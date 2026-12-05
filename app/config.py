@@ -76,8 +76,7 @@ class Settings:
             "CF_ACCOUNT_ID": self.cf_account_id, "CF_API_TOKEN": self.cf_api_token,
             "GEMINI_API_KEY": self.gemini_api_key, "GOOGLE_SERVICE_ACCOUNT_JSON": self.google_sa_json,
             "SHEET_ID": self.sheet_id, "META_PAGE_TOKEN": self.meta_token, "PAGE_ID": self.page_id,
-            "IG_USER_ID": self.ig_user_id,
-        }
+        }  # IG_USER_ID is optional: it is read from the Page's linked Instagram account
         return [k for k, v in need.items() if not v]
 
 

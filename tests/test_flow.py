@@ -227,3 +227,22 @@ def test_secrets_are_redacted(monkeypatch, caplog):
     f.filter(rec)
     assert "supersecret" not in rec.getMessage()
     assert http._safe_url("https://api.telegram.org/bot123:ABC/sendMessage?x=1") == "https://api.telegram.org/bot***/sendMessage"
+
+
+def test_wrong_ig_user_id_is_corrected_from_page(settings, net):
+    from app.meta import resolve_ig_user_id
+    from fakes import FakeResponse
+
+    real = net.__call__
+
+    def route(method, url, **kw):
+        if url.endswith("/page") and "instagram_business_account" in str((kw.get("params") or {}).get("fields")):
+            return FakeResponse(200, {"instagram_business_account": {"id": "17841400000000001"}, "id": "page"})
+        return real(method, url, **kw)
+
+    from app import http
+    http.TRANSPORT = route
+    settings.ig_user_id = "1234"  # wrong id, e.g. a personal Instagram id
+    assert resolve_ig_user_id(settings) == "17841400000000001"
+    settings.ig_user_id = ""
+    assert resolve_ig_user_id(settings) == "17841400000000001"

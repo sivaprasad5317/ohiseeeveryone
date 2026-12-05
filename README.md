@@ -121,7 +121,8 @@ Themes: `maroon_gold` (default), `teal_navy`, `neon`, `festive`. Size 1080×1350
 | "Placeholder background" in a draft | Cloudflare failed or the daily safe limit was hit. Tap 🎨 New image later. |
 | Meta error code 190 | Token expired or revoked: redo SETUP.md step 6c and update `META_PAGE_TOKEN`. |
 | Meta error code 10 / 200 | A permission is missing: regenerate the token with every permission in SETUP.md step 6c. |
-| "Instagram linked ❌" | Instagram must be a Business account linked to the Page; `IG_USER_ID` comes from `instagram_business_account`. |
+| "Instagram linked ❌" | Instagram must be a Business account linked to the Page (SETUP.md step 6a). |
+| "IG_USER_ID secret is different" | Harmless: the bot uses the account linked to your Page. Set the secret to the number shown, or delete it. |
 | Business Discovery fails for a handle | That page must be a public Business/Creator account. |
 | Push to media branch fails | Repo → Settings → Actions → General → Workflow permissions → **Read and write**. |
 | Bot stopped after ~60 days | GitHub pauses schedules in quiet repos: Actions → run → **Enable workflow**. |
