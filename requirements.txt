@@ -1,0 +1,11 @@
+requests
+feedparser
+gspread
+google-auth
+Pillow
+numpy
+pydantic>=2
+python-dotenv
+rapidfuzz
+fonttools
+pytest
