@@ -123,7 +123,7 @@ the bot, the relay reacts 👀 and wakes GitHub at once, so replies take about a
    Expiry: the longest offered (put a reminder in your calendar). GitHub secret: `GH_DISPATCH_TOKEN`.
 3. **Actions → telegram-setup → Run workflow** → `connect`. You get "🔗 Instant Telegram control is ON".
 4. In Telegram send `/status`, then `/check`, then `/run`. You get a draft in about a minute; nothing posts yet.
-6. To post a draft on the spot: tap **🚀 Post now**, or send `/post 3` (the draft number).
 5. When you're happy, send `/live` and tap **Yes, go live**. `/dryrun` goes back to testing anytime.
+6. To post a draft on the spot: tap **🚀 Post now**, or send `/post 3` (the draft number).
 
 To undo: **telegram-setup** → `disconnect` (the bot falls back to the 15-minute schedule).
