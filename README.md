@@ -41,7 +41,7 @@ All keys go into **GitHub → Settings → Secrets and variables → Actions**, 
 
 1. **One-time:** turn on instant Telegram control (SETUP.md step 9). After that you never need GitHub on your phone.
 2. Send `/check`: every connection is tested and you get ✅/❌ for each.
-3. Send `/run`: it fetches news and drafts right away. Tap the buttons to try them.
+3. Send `/run`: it picks the single best fresh story and drafts it. Tap the buttons to try them.
    The bot starts in **dry run** 🧪: nothing is ever posted to Instagram or Facebook.
 4. Send `/live` and tap **Yes, go live**. From then on approved posts are really published at your slots.
    Send `/dryrun` to go back to testing, or `/pause` to stop everything.
@@ -62,7 +62,7 @@ always forces dry run for that run.
 | `/topic Two stars spotted at a studio` | Drafts from your text (marked RUMOUR unless an outlet confirms it) |
 | `/find` | Top 5 fresh stories with "Draft" buttons |
 | `/queue` · `/next` | What's waiting / what posts next |
-| `/post 12` · `/post 12 now` | Approve #12 for the next slot, or post right away |
+| `/post 12` · `/post 12 later` | Post #12 right now / approve it for the next slot |
 | `/skip 12` | Drop it |
 | `/format 12 single` | single or carousel |
 | `/theme 12 neon` | maroon_gold, teal_navy, neon, festive (re-renders) |
@@ -73,12 +73,14 @@ always forces dry run for that run.
 | `/feeds` · `/feedadd <url>` · `/feedremove 3` | RSS feeds |
 | `/limit` · `/limit 5` | Posts in last 24h / set max (1–25) |
 | `/slots 09:00,13:00,19:30` | Posting times (IST) |
-| `/run` | Runs the whole flow now (fetch → draft → post due ones) and reports back |
+| `/run` | Finds ONE fresh story and drafts it |
+| `/auto on` · `/auto off` | Let the bot find + draft news by itself every 15 min (off by default) |
+| `/cleanup` | Removes unused stories and skipped/expired posts from the Sheet |
 | `/check` | Tests every key and connection |
 | `/live` · `/dryrun` | Really post (asks to confirm) / test mode, never posts |
 | `/pause` · `/resume` · `/status` · `/help` | Status shows mode, usage and whether instant control is on |
 
-**Draft buttons:** ✅ Approve · 🖼 Single · 🎠 Carousel · 🎨 New image · 🎭 Change theme · 🧩 Change template · ✍️ New text · ⏭ Skip
+**Draft buttons:** 🚀 Post now · ✅ Approve (slot) · 🖼 Single · 🎠 Carousel · 🎨 New image · 🎭 Change theme · 🧩 Change template · ✍️ New text · ⏭ Skip
 
 ---
 

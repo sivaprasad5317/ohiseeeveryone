@@ -15,12 +15,13 @@ TEMPLATES = ["boxoffice", "announcement", "headline", "event"]
 EDITABLE = {"kicker", "title", "stat_value", "stat_label", "ribbon_text", "headline", "ig", "fb"}
 
 HELP = """📖 Commands
-• /run: fetch news + draft now · /check: test all keys
+• /run: find ONE fresh story + draft it · /check: test all keys
+• /auto on|off: let it find news by itself (default off) · /cleanup: tidy the Sheet
 • /live: start really posting · /dryrun: test mode (never posts)
 • Paste a link, or /topic <text>: draft it now
 • /find: top 5 fresh stories
 • /next · /queue
-• /post <id> [now] · /skip <id>
+• /post <id>: post it NOW · /post <id> later: next slot · /skip <id>
 • /format <id> single|carousel
 • /theme <id> maroon_gold|teal_navy|neon|festive
 • /template <id> boxoffice|announcement|headline|event
@@ -59,13 +60,15 @@ def _editable(p, post: dict) -> bool:
     return True
 
 
-def approve(p, post: dict) -> None:
+def approve(p, post: dict, quiet: bool = False) -> None:
     if post["state"] not in ("drafted", "expired", "skipped", "failed"):
         p.bot.send(f"#{post['id']} is already {post['state']}.")
         return
     post["state"] = "approved"
     post["approved_at"] = now_ist().isoformat(timespec="minutes")
     p.stamp(post)
+    if quiet:
+        return
     when = scheduler.next_slot(p.store, p.now)
     extra = " (posting is paused: /resume)" if p.store.cfg("paused") == "yes" else ""
     p.bot.send(f"✅ #{post['id']} approved ({post['format']}). Next free slot: {when:%a %H:%M} IST{extra}.")
@@ -135,6 +138,8 @@ def on_button(p, data: str, message_id: int | None) -> None:
         return
     if kind == "ap":
         approve(p, post)
+    elif kind == "pn":
+        post_now(p, post)
     elif kind in ("f1", "fc"):
         if _editable(p, post):
             post["format"] = "single" if kind == "f1" else "carousel"
@@ -160,7 +165,7 @@ def on_button(p, data: str, message_id: int | None) -> None:
         set_look(p, post, template=parts[2])
     elif kind == "sk":
         skip(p, post)
-    if message_id and kind in ("ap", "sk"):
+    if message_id and kind in ("ap", "sk", "pn"):
         p.bot.clear_buttons(message_id)
 
 
@@ -267,8 +272,21 @@ def c_post(p, a, r):
         return
     if post["state"] != "approved" and not (post["state"] == "posted" and (not post.get("ig_url") or not post.get("fb_url"))):
         approve(p, post)
-    if len(a) > 1 and a[1].lower() == "now":
-        p.publish(post, force=True)
+    if len(a) > 1 and a[1].lower() in ("later", "slot"):
+        return  # approved above: posts at the next free slot
+    post_now(p, post)
+
+
+def post_now(p, post: dict) -> None:
+    """Publish right away, whatever the slots say."""
+    if post["state"] in ("drafted", "expired", "skipped", "failed"):
+        approve(p, post, quiet=True)
+    if post["state"] == "posted" and post.get("ig_url") and post.get("fb_url"):
+        p.bot.send(f"#{post['id']} is already posted:\n{post['ig_url']}\n{post['fb_url']}")
+        return
+    if not p.s.dry_run:
+        p.bot.send(f"🚀 Posting #{post['id']} now…")
+    p.publish(post, force=True)
 
 
 def c_skip(p, a, r):
@@ -456,7 +474,27 @@ def c_resume(p, a, r):
 def c_run(p, a, r):
     p.report_run = True
     p.force_fetch = True
-    p.bot.send("🏃 Running now: fetching news and drafting (if fewer than 3 drafts are waiting)…")
+    p.bot.send("🏃 Finding one fresh story and drafting it…")
+
+
+def c_auto(p, a, r):
+    if a and a[0].lower() in ("on", "off"):
+        p.store.set_cfg("auto", "yes" if a[0].lower() == "on" else "no")
+    on = p.store.cfg("auto") == "yes"
+    p.bot.send("🤖 Auto is ON: every 15 min the bot checks the news and keeps up to 3 drafts ready. /auto off to stop."
+               if on else "✋ Manual: the bot only finds news when you send /run (or paste a link / use /topic). "
+                          "/auto on to let it run by itself.")
+
+
+def c_cleanup(p, a, r):
+    """Tidy the Sheet: drop stories never drafted and posts that were skipped, expired or failed."""
+    before_s, before_p = len(p.store.rows("Stories")), len(p.store.rows("Posts"))
+    p.store.tables["Stories"] = [s for s in p.store.rows("Stories") if s.get("used")]
+    p.store.tables["Posts"] = [x for x in p.store.rows("Posts") if x.get("state") not in ("skipped", "expired", "failed")]
+    p.store.touch("Stories")
+    p.store.touch("Posts")
+    p.bot.send(f"🧹 Removed {before_s - len(p.store.rows('Stories'))} unused stories and "
+               f"{before_p - len(p.store.rows('Posts'))} skipped/expired posts.")
 
 
 def c_check(p, a, r):
@@ -488,7 +526,8 @@ def c_status(p, a, r):
     p.bot.send(
         f"📟 Status ({'PAUSED' if p.store.cfg('paused') == 'yes' else 'running'}) · "
         f"{'🧪 dry run' if p.s.dry_run else '🔴 LIVE'} · "
-        f"{'⚡ instant control' if p.store.cfg('bridge_url') else '⏱ checks every 15 min'}\n"
+        f"{'⚡ instant control' if p.store.cfg('bridge_url') else '⏱ checks every 15 min'} · "
+        f"{'🤖 auto' if p.store.cfg('auto') == 'yes' else '✋ manual (/run)'}\n"
         f"Drafts waiting: {count('drafted')}/3 · Approved: {count('approved')}\n"
         f"Posted last 24h: {scheduler.posted_last_24h(posts, p.now)}/{scheduler.daily_limit(p.store)}\n"
         f"Next slot: {scheduler.next_slot(p.store, p.now):%a %H:%M} IST\n"
@@ -502,5 +541,5 @@ COMMANDS = {
     "/edit": c_edit, "/delete": c_delete, "/watch": c_watch, "/unwatch": c_unwatch, "/watchlist": c_watchlist,
     "/feeds": c_feeds, "/feedadd": c_feedadd, "/feedremove": c_feedremove, "/limit": c_limit, "/slots": c_slots,
     "/pause": c_pause, "/resume": c_resume, "/status": c_status, "/run": c_run, "/check": c_check,
-    "/live": c_live, "/dryrun": c_dryrun,
+    "/live": c_live, "/dryrun": c_dryrun, "/auto": c_auto, "/cleanup": c_cleanup,
 }

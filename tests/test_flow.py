@@ -44,6 +44,7 @@ def test_max_three_waiting_drafts(pipeline, net):
     names = ["Raaka trailer out", "Jalwa sequel confirmed", "Sitara wedding photos", "Ghoomar song hits 10M",
              "Prem Leela release date", "Neon Nights casting news"]
     net.rss_items = [(n, f"https://ht.example/{i}", "Hindustan Times") for i, n in enumerate(names)]
+    pipeline.store.set_cfg("stories_per_fetch", 10)
     pipeline.step_fetch()
     for _ in range(5):
         pipeline.step_draft()

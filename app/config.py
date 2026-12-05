@@ -44,6 +44,8 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "meta_calls_today": "0",
     "alerts_today": "",
     "last_ig_check": "",
+    "auto": "no",              # yes = find + draft news on the 15-min schedule; no = only when you send /run
+    "stories_per_fetch": "1",  # how many new stories to save from each news check
 }
 
 

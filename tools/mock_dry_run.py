@@ -61,8 +61,9 @@ def main() -> None:
                  github_repo="owner/ohiseeeveryone", dry_run=True)
     state = OUT / "state.json"
 
-    print("━━━━━━━━ RUN 1 · 08:45 IST: fetch + draft ━━━━━━━━")
+    print("━━━━━━━━ RUN 1 · 08:45 IST: you send /run ━━━━━━━━")
     p = make(net, s, state, datetime(2026, 12, 6, 8, 45, tzinfo=IST))
+    net.telegram_updates = [{"update_id": 1, "message": {"chat": {"id": 42}, "from": {"id": 42}, "text": "/run"}}]
     p.run()
     show(net, 0)
     post = p.store.rows("Posts")[0]

@@ -1,0 +1,78 @@
+"""Manual mode: one story per /run, /post posts on the spot, nothing found unless asked."""
+from test_flow import owner_btn, owner_msg, tg_texts
+
+
+def test_fetch_saves_only_the_best_story(pipeline, net):
+    names = ["Raaka trailer out", "Jalwa sequel confirmed", "Sitara wedding photos"]
+    net.rss_items = [(n, f"https://ht.example/{i}", "Hindustan Times") for i, n in enumerate(names)] + [
+        ("Jalwa sequel confirmed by makers", "https://toi.example/9", "Times of India")]
+    new = pipeline.step_fetch()
+    assert len(new) == 1 and len(pipeline.store.rows("Stories")) == 1
+    assert "Jalwa" in new[0]["title"] and int(new[0]["n_sources"]) == 2  # most-covered story wins
+
+
+def test_messages_dont_trigger_news_in_manual_mode(pipeline, net):
+    net.telegram_updates = [owner_msg("/status")]
+    pipeline.run()
+    assert pipeline.store.rows("Stories") == [] and pipeline.store.rows("Posts") == []
+
+
+def test_run_makes_exactly_one_draft(pipeline, net):
+    for _ in range(2):
+        net.telegram_updates = [owner_msg("/run")]
+        pipeline.force_fetch = False
+        pipeline.run()
+    assert len(pipeline.store.rows("Posts")) == 2  # one per /run, even with drafts waiting
+    assert len(pipeline.store.rows("Stories")) <= 2
+
+
+def test_auto_mode_drafts_on_schedule(pipeline, net):
+    net.telegram_updates = [owner_msg("/auto on")]
+    pipeline.run()
+    assert pipeline.store.cfg("auto") == "yes" and len(pipeline.store.rows("Posts")) == 1
+
+
+def test_post_publishes_on_the_spot(pipeline, net):
+    pipeline.s.dry_run = False
+    pipeline.step_fetch()
+    post = pipeline.step_draft()[0]
+    net.telegram_updates = [owner_msg(f"/post #{post['id']}")]
+    pipeline.step_updates()
+    assert post["state"] == "posted" and net.count(r"/media_publish$") == 1
+
+
+def test_post_later_waits_for_slot(pipeline, net):
+    pipeline.s.dry_run = False
+    pipeline.step_fetch()
+    post = pipeline.step_draft()[0]
+    net.telegram_updates = [owner_msg(f"/post {post['id']} later")]
+    pipeline.step_updates()
+    assert post["state"] == "approved" and net.count("graph.facebook.com") == 0
+
+
+def test_post_now_button(pipeline, net):
+    pipeline.s.dry_run = False
+    pipeline.step_fetch()
+    post = pipeline.step_draft()[0]
+    net.telegram_updates = [owner_btn(f"pn:{post['id']}")]
+    pipeline.step_updates()
+    assert post["state"] == "posted"
+
+
+def test_post_now_in_dry_run_says_so(pipeline, net):
+    pipeline.s.dry_run = True
+    pipeline.step_fetch()
+    post = pipeline.step_draft()[0]
+    net.telegram_updates = [owner_msg(f"/post {post['id']}")]
+    pipeline.step_updates()
+    assert net.count("graph.facebook.com") == 0
+    assert any("dry run" in t for t in tg_texts(net))
+
+
+def test_cleanup(pipeline, net):
+    pipeline.store.rows("Stories").extend([{"id": "a", "title": "x", "used": ""}, {"id": "b", "title": "y", "used": "3"}])
+    pipeline.store.rows("Posts").extend([{"id": 3, "state": "posted"}, {"id": 4, "state": "expired"}])
+    net.telegram_updates = [owner_msg("/cleanup")]
+    pipeline.step_updates()
+    assert [s["id"] for s in pipeline.store.rows("Stories")] == ["b"]
+    assert [x["id"] for x in pipeline.store.rows("Posts")] == [3]

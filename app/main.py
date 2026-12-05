@@ -145,7 +145,8 @@ class Pipeline:
             text = text[:3990] + "…"
         pid = post["id"]
         self.bot.send(text, buttons=[
-            [("✅ Approve", f"ap:{pid}"), ("🖼 Single", f"f1:{pid}"), ("🎠 Carousel", f"fc:{pid}")],
+            [("🚀 Post now", f"pn:{pid}"), ("✅ Approve (slot)", f"ap:{pid}")],
+            [("🖼 Single", f"f1:{pid}"), ("🎠 Carousel", f"fc:{pid}")],
             [("🎨 New image", f"ni:{pid}"), ("🎭 Change theme", f"th:{pid}"), ("🧩 Change template", f"tp:{pid}")],
             [("✍️ New text", f"nt:{pid}"), ("⏭ Skip", f"sk:{pid}")],
         ])
@@ -276,7 +277,7 @@ class Pipeline:
             items += sources_ig.fetch_watchlist(self.s, self.store, self.usage)
         except Exception as e:
             self.report_error("instagram watchlist", e)
-        new = ranker.merge_items(self.store, items, self.now)
+        new = ranker.merge_items(self.store, items, self.now, limit=max(1, self.store.cfg_int("stories_per_fetch", 1)))
         last = self.store.cfg("last_group_at")
         try:
             hour_passed = not last or self.now - datetime.fromisoformat(last) >= timedelta(hours=1)
@@ -292,11 +293,15 @@ class Pipeline:
         log.info("fetch: %d items, %d new stories", len(items), len(new))
         return new
 
-    def step_draft(self, max_new: int = 1) -> list[dict]:
-        if self.store.cfg("paused") == "yes":
+    def auto(self) -> bool:
+        """Auto mode finds and drafts news on the schedule. Manual mode (default) waits for /run."""
+        return self.store.cfg("auto") == "yes"
+
+    def step_draft(self, max_new: int = 1, manual: bool = False) -> list[dict]:
+        if self.store.cfg("paused") == "yes" and not manual:
             return []
         made = []
-        while len(made) < max_new and scheduler.waiting_drafts(self.store) < MAX_WAITING_DRAFTS:
+        while len(made) < max_new and (manual or scheduler.waiting_drafts(self.store) < MAX_WAITING_DRAFTS):
             if not scheduler.can_post_more(self.store, self.now):
                 break
             top = ranker.ranked(self.store, self.now, limit=5)
@@ -319,8 +324,18 @@ class Pipeline:
 
     def run(self) -> None:
         handled = 0
-        steps = (("telegram", self.step_updates), ("fetch", lambda: self.step_fetch(self.force_fetch)),
-                 ("draft", self.step_draft),
+        def fetch():
+            if self.force_fetch or self.auto():
+                return self.step_fetch(self.force_fetch)
+            log.info("manual mode: no news check (send /run, or /auto on)")
+            return []
+
+        def draft():
+            if self.force_fetch:  # /run: exactly one new draft
+                return self.step_draft(manual=True)
+            return self.step_draft() if self.auto() else []
+
+        steps = (("telegram", self.step_updates), ("fetch", fetch), ("draft", draft),
                  ("expire", self.step_expire), ("post", self.step_post))
         for name, fn in steps:
             try:

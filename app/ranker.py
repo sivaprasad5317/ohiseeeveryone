@@ -76,16 +76,19 @@ def find_similar(stories: list[dict], title: str) -> dict | None:
     return best if best_score >= SIMILAR else None
 
 
-def merge_items(store, items: list[dict], now: datetime | None = None, max_age_h: int = 36) -> list[dict]:
-    """Add items to the Stories tab, merging duplicates. Returns new stories."""
+def merge_items(store, items: list[dict], now: datetime | None = None, max_age_h: int = 36,
+                limit: int | None = None) -> list[dict]:
+    """Add items to the Stories tab, merging duplicates. Returns new stories.
+
+    limit: save only the best `limit` new stories (others are dropped and may come back next check)."""
     now = now or now_ist()
     stories = store.rows("Stories")
-    new = []
+    new: list[dict] = []
     for it in items:
         pub = it.get("published") or now
         if it.get("source_type") != "me" and now - pub > timedelta(hours=max_age_h):
             continue
-        match = find_similar(stories, it["title"])
+        match = find_similar(stories + new, it["title"])
         if match:
             outs = _outlets(match)
             if it["source"] and it["source"] not in outs:
@@ -108,10 +111,12 @@ def merge_items(store, items: list[dict], now: datetime | None = None, max_age_h
             "found_at": pub.astimezone(IST).isoformat(timespec="minutes"), "score": 0, "used": "",
             "n_sources": len(outs), "outlets": " | ".join(outs), "summary": it.get("summary", ""),
         }
-        if store.story(s["id"]):
+        if store.story(s["id"]) or any(n["id"] == s["id"] for n in new):
             continue
-        stories.append(s)
         new.append(s)
+    if limit is not None:
+        new = sorted(new, key=lambda s: score(s, now), reverse=True)[:max(0, limit)]
+    stories.extend(new)
     # forget stories older than 7 days
     keep = [s for s in stories if (_parse(s.get("found_at", "")) or now) > now - timedelta(days=7)]
     store.tables["Stories"] = keep
