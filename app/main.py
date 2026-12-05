@@ -7,7 +7,7 @@ import random
 import traceback
 from datetime import datetime, timedelta
 
-from . import commands, ranker, scheduler, sources_ig, sources_rss
+from . import bridge, commands, ranker, scheduler, sources_ig, sources_rss
 from .composer import CardSpec, render_carousel
 from .composer.placeholder import stage
 from .config import MAX_WAITING_DRAFTS, Settings, now_ist
@@ -35,6 +35,10 @@ class Pipeline:
         self.gemini = Gemini(settings, self.usage)
         self.meta = Meta(settings, self.usage)
         self.now = now_ist()
+        self.forced_dry = settings.dry_run  # e.g. GitHub "dry run" tick
+        self.report_run = False
+        self.force_fetch = False
+        self.stats: dict[str, int] = {}
 
     # ---------------------------------------------------------------- helpers
     def _notify_quiet(self, text: str) -> None:
@@ -224,20 +228,49 @@ class Pipeline:
         self.bot.send("\n".join(lines))
 
     # ---------------------------------------------------------------- run steps
-    def step_updates(self) -> None:
+    def step_updates(self) -> int:
+        """Handle new Telegram messages/taps. Returns how many were handled."""
         offset = self.store.cfg_int("telegram_update_offset", 0)
-        updates = self.bot.updates(offset)
-        for u in updates:
-            self.store.set_cfg("telegram_update_offset", int(u["update_id"]) + 1)
+        url = self.store.cfg("bridge_url")
+        if url:  # instant mode: Telegram delivers to the bridge Worker, we pull from it
+            updates = bridge.pull(url, self.s.telegram_token)
+        else:
+            updates = self.bot.updates(offset)
+        handled = 0
+        for u in sorted(updates, key=lambda x: int(x["update_id"])):
+            if int(u["update_id"]) < offset:  # already handled (e.g. redelivered)
+                continue
+            offset = int(u["update_id"]) + 1
+            self.store.set_cfg("telegram_update_offset", offset)
             if not self.bot.is_owner(u):
                 continue
+            handled += 1
             try:
                 commands.handle(self, u)
             except Exception as e:
                 self.report_error("command", e)
             self.store.flush("Config")
+        if url and updates:
+            bridge.ack(url, self.s.telegram_token, [int(u["update_id"]) for u in updates])
+        return handled
 
-    def step_fetch(self) -> list[dict]:
+    def set_mode(self, live: bool) -> None:
+        """Switch dry-run/live from Telegram. A run started with --dry-run always stays dry."""
+        self.store.set_cfg("mode", "live" if live else "dry")
+        if not self.forced_dry:
+            self.s.dry_run = not live
+            self.bot.dry_run = not live
+
+    def step_fetch(self, force: bool = False) -> list[dict]:
+        last = self.store.cfg("last_fetch_at")
+        try:
+            recent = bool(last) and self.now - datetime.fromisoformat(last) < timedelta(minutes=10)
+        except ValueError:
+            recent = False
+        if recent and not force:  # Telegram-triggered runs come often; feeds don't change that fast
+            log.info("fetch skipped (fetched %s)", last)
+            return []
+        self.store.set_cfg("last_fetch_at", self.now.isoformat(timespec="minutes"))
         items = sources_rss.fetch_all(self.store)
         try:
             items += sources_ig.fetch_watchlist(self.s, self.store, self.usage)
@@ -285,10 +318,19 @@ class Pipeline:
             self.publish(post)
 
     def run(self) -> None:
-        for name, fn in (("telegram", self.step_updates), ("fetch", self.step_fetch), ("draft", self.step_draft),
-                         ("expire", self.step_expire), ("post", self.step_post)):
+        handled = 0
+        steps = (("telegram", self.step_updates), ("fetch", lambda: self.step_fetch(self.force_fetch)),
+                 ("draft", self.step_draft),
+                 ("expire", self.step_expire), ("post", self.step_post))
+        for name, fn in steps:
             try:
-                fn()
+                out = fn()
+                if name == "telegram":
+                    handled = out or 0
+                elif name == "fetch":
+                    self.stats["new_stories"] = len(out or [])
+                elif name == "draft":
+                    self.stats["new_drafts"] = len(out or [])
             except LimitReached as e:
                 log.warning("%s stopped: limit reached for %s", name, e)
             except Exception as e:
@@ -298,9 +340,19 @@ class Pipeline:
                     self.store.flush()
                 except Exception as e:
                     log.error("sheet flush failed: %s", e)
+        if handled and self.store.cfg("bridge_url"):
+            try:  # pick up anything you sent while this run was busy
+                self.step_updates()
+            except Exception as e:
+                self.report_error("telegram", e)
         try:
             self.media.prune(self.store.rows("Posts"))
             self.media.sync(f"run {self.now:%Y-%m-%d %H:%M}")
         except Exception as e:
             self.report_error("media sync", e)
         self.store.flush()
+        if self.report_run:
+            st = self.stats
+            self._notify_quiet(f"✅ Run finished: {st.get('new_stories', 0)} new stories, "
+                               f"{st.get('new_drafts', 0)} new drafts. "
+                               f"Mode: {'🧪 dry run' if self.s.dry_run else '🔴 LIVE'}. /queue to see what's waiting.")

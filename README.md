@@ -37,21 +37,20 @@ All keys go into **GitHub → Settings → Secrets and variables → Actions**, 
 
 `GEMINI_MODEL` is optional: if you leave it empty, the bot picks a stable Flash model your key can use.
 
-## 🧪 Dry run, then go live
+## 🧪 Dry run, then go live (all from Telegram)
 
-1. **Check your keys:** GitHub → **Actions → run → Run workflow** → command **check** → Run.
-   Every connection is tested (Telegram, Cloudflare, Gemini, Sheet, Facebook Page, Instagram, token permissions)
-   and you get a ✅ or ❌ message on Telegram. Open the run log to see which line failed.
-2. **Dry run:** Run workflow again with command **run** and **dry run ✔**. Within a couple of minutes you
-   get a real draft on Telegram, made with real AI. Tap buttons to try them. Nothing is ever posted in dry run.
-3. Until you go live, the 15-minute schedule also runs in dry-run mode, so you can keep testing from your phone.
-4. **Go live:** GitHub → Settings → Secrets and variables → Actions → **Variables** → New variable
-   `LIVE` = `true`. From the next run, approved posts really get published.
-   To stop posting at any time: send `/pause`, or set `LIVE` to `false`.
+1. **One-time:** turn on instant Telegram control (SETUP.md step 9). After that you never need GitHub on your phone.
+2. Send `/check`: every connection is tested and you get ✅/❌ for each.
+3. Send `/run`: it fetches news and drafts right away. Tap the buttons to try them.
+   The bot starts in **dry run** 🧪: nothing is ever posted to Instagram or Facebook.
+4. Send `/live` and tap **Yes, go live**. From then on approved posts are really published at your slots.
+   Send `/dryrun` to go back to testing, or `/pause` to stop everything.
 
-⏱ **Telegram replies can take up to ~15 minutes.** The bot isn't a server; GitHub wakes it every 15 minutes
-(07:00 to midnight IST, and GitHub's timer sometimes runs a few minutes late). For an instant reaction, open
-Actions → run → Run workflow.
+⏱ **Replies take about a minute.** 👀 on your message means the bot got it; GitHub then needs ~1 minute
+to start. Without step 9, replies wait for the 15-minute schedule (07:00 to midnight IST).
+
+`/live` and `/dryrun` win over the old `LIVE` GitHub variable. Ticking **dry run** in a manual GitHub run
+always forces dry run for that run.
 
 ---
 
@@ -74,7 +73,10 @@ Actions → run → Run workflow.
 | `/feeds` · `/feedadd <url>` · `/feedremove 3` | RSS feeds |
 | `/limit` · `/limit 5` | Posts in last 24h / set max (1–25) |
 | `/slots 09:00,13:00,19:30` | Posting times (IST) |
-| `/pause` · `/resume` · `/status` · `/help` | |
+| `/run` | Runs the whole flow now (fetch → draft → post due ones) and reports back |
+| `/check` | Tests every key and connection |
+| `/live` · `/dryrun` | Really post (asks to confirm) / test mode, never posts |
+| `/pause` · `/resume` · `/status` · `/help` | Status shows mode, usage and whether instant control is on |
 
 **Draft buttons:** ✅ Approve · 🖼 Single · 🎠 Carousel · 🎨 New image · 🎭 Change theme · 🧩 Change template · ✍️ New text · ⏭ Skip
 
@@ -109,6 +111,10 @@ Themes: `maroon_gold` (default), `teal_navy`, `neon`, `festive`. Size 1080×1350
   `raw.githubusercontent.com` URLs, checked for HTTP 200 before posting.
 
 ## 🔧 Troubleshooting
+
+- **No 👀 on my messages:** instant control is off or broken. Run Actions → **telegram-setup** → `connect`
+  again and read the log. `disconnect` switches back to the 15-minute schedule.
+- **"Couldn't start the bot on GitHub":** `GH_DISPATCH_TOKEN` expired or lacks *Actions: Read and write*. Make a new one.
 
 | Problem | Fix |
 |---|---|

@@ -92,7 +92,9 @@ In your repo, go to **Settings → Secrets and variables → Actions → New rep
 | `SHEET_ID` | 5 |
 | `META_PAGE_TOKEN` | 6 |
 | `PAGE_ID` | 6 |
-| `IG_USER_ID` | 6 |
+| `IG_USER_ID` | 6 (optional, found from the Page) |
+| `CF_WORKERS_TOKEN` | 9 |
+| `GH_DISPATCH_TOKEN` | 9 |
 
 Then open the **Variables** tab (not secrets) and add:
 
@@ -105,6 +107,22 @@ Then open the **Variables** tab (not secrets) and add:
 ## 8. Test, then go live
 
 1. **Actions → run → Run workflow**, command **check**. You get ✅/❌ for every key on Telegram.
-2. **Run workflow** again with command **run** and **dry run** ticked. A real draft arrives on Telegram; try the buttons. Nothing is posted.
-3. When you're happy, add the repo **variable** `LIVE` = `true`. Approved posts then really get published at your slots.
-4. Telegram replies can take up to about 15 minutes (the bot wakes every 15 min).
+2. Do step 9 so you can drive everything from Telegram.
+
+## 9. Instant Telegram control (10 min, free)
+
+This puts a tiny relay on Cloudflare's **free Workers plan** (100,000 requests a day, no card). When you message
+the bot, the relay reacts 👀 and wakes GitHub at once, so replies take about a minute instead of 15.
+
+1. **Cloudflare token:** dash.cloudflare.com → My Profile → API Tokens → Create Token → template
+   **Edit Cloudflare Workers** → Account: your account, Zone: *All zones* → Create. Copy it.
+   GitHub secret: `CF_WORKERS_TOKEN`.
+   ⚠️ If Cloudflare ever asks for a card or a paid plan, stop. You don't need it.
+2. **GitHub token:** github.com → Settings → Developer settings → Personal access tokens → **Fine-grained** →
+   Generate. Repository access: **Only select repositories** → this repo. Permissions → **Actions: Read and write**.
+   Expiry: the longest offered (put a reminder in your calendar). GitHub secret: `GH_DISPATCH_TOKEN`.
+3. **Actions → telegram-setup → Run workflow** → `connect`. You get "🔗 Instant Telegram control is ON".
+4. In Telegram send `/status`, then `/check`, then `/run`. You get a draft in about a minute; nothing posts yet.
+5. When you're happy, send `/live` and tap **Yes, go live**. `/dryrun` goes back to testing anytime.
+
+To undo: **telegram-setup** → `disconnect` (the bot falls back to the 15-minute schedule).

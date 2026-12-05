@@ -15,6 +15,8 @@ TEMPLATES = ["boxoffice", "announcement", "headline", "event"]
 EDITABLE = {"kicker", "title", "stat_value", "stat_label", "ribbon_text", "headline", "ig", "fb"}
 
 HELP = """📖 Commands
+• /run: fetch news + draft now · /check: test all keys
+• /live: start really posting · /dryrun: test mode (never posts)
 • Paste a link, or /topic <text>: draft it now
 • /find: top 5 fresh stories
 • /next · /queue
@@ -28,7 +30,7 @@ HELP = """📖 Commands
 • /feeds · /feedadd <url> · /feedremove <url or number>
 • /limit [N] · /slots HH:MM,HH:MM
 • /pause · /resume · /status · /help
-Replies can take up to ~15 minutes (the bot checks in every 15 min)."""
+With instant control on, replies take about a minute (👀 = got it). Otherwise up to ~15 minutes."""
 
 
 def handle(p, update: dict) -> None:
@@ -111,6 +113,15 @@ def draft_from_item(p, item: dict) -> None:
 def on_button(p, data: str, message_id: int | None) -> None:
     parts = data.split(":")
     kind, pid = parts[0], parts[1] if len(parts) > 1 else ""
+    if kind == "lv":
+        if pid == "yes":
+            p.set_mode(True)
+            p.bot.send("🔴 LIVE mode is on. Approved posts will really publish at your slots.\n/dryrun to switch back.")
+        else:
+            p.bot.send("OK, staying in dry-run mode.")
+        if message_id:
+            p.bot.clear_buttons(message_id)
+        return
     if kind == "dr":
         story = p.store.story(pid)
         if not story:
@@ -442,11 +453,42 @@ def c_resume(p, a, r):
     p.bot.send("▶️ Resumed.")
 
 
+def c_run(p, a, r):
+    p.report_run = True
+    p.force_fetch = True
+    p.bot.send("🏃 Running now: fetching news and drafting (if fewer than 3 drafts are waiting)…")
+
+
+def c_check(p, a, r):
+    from .__main__ import run_checks
+
+    ok, lines = run_checks(notify=False)
+    p.bot.send(("✅ All checks passed" if ok else "❌ Some checks failed") + "\n" + "\n".join(lines))
+
+
+def c_live(p, a, r):
+    if p.forced_dry:
+        p.bot.send("This run was started in dry-run mode from GitHub, so it can't switch to live. Send /live again.")
+        return
+    if p.store.cfg("mode") == "live":
+        p.bot.send("🔴 Already LIVE. /dryrun to stop real posting.")
+        return
+    p.bot.send("⚠️ Go LIVE? Approved posts will really be published to Instagram and Facebook.",
+               buttons=[[("🔴 Yes, go live", "lv:yes"), ("Stay in dry run", "lv:no")]])
+
+
+def c_dryrun(p, a, r):
+    p.set_mode(False)
+    p.bot.send("🧪 Dry-run mode: nothing will be posted. Drafts and previews keep coming. /live to go live.")
+
+
 def c_status(p, a, r):
     posts = p.store.rows("Posts")
     count = lambda st: sum(1 for x in posts if x.get("state") == st)  # noqa: E731
     p.bot.send(
-        f"📟 Status ({'PAUSED' if p.store.cfg('paused') == 'yes' else 'running'})\n"
+        f"📟 Status ({'PAUSED' if p.store.cfg('paused') == 'yes' else 'running'}) · "
+        f"{'🧪 dry run' if p.s.dry_run else '🔴 LIVE'} · "
+        f"{'⚡ instant control' if p.store.cfg('bridge_url') else '⏱ checks every 15 min'}\n"
         f"Drafts waiting: {count('drafted')}/3 · Approved: {count('approved')}\n"
         f"Posted last 24h: {scheduler.posted_last_24h(posts, p.now)}/{scheduler.daily_limit(p.store)}\n"
         f"Next slot: {scheduler.next_slot(p.store, p.now):%a %H:%M} IST\n"
@@ -459,5 +501,6 @@ COMMANDS = {
     "/post": c_post, "/skip": c_skip, "/format": c_format, "/theme": c_theme, "/template": c_template,
     "/edit": c_edit, "/delete": c_delete, "/watch": c_watch, "/unwatch": c_unwatch, "/watchlist": c_watchlist,
     "/feeds": c_feeds, "/feedadd": c_feedadd, "/feedremove": c_feedremove, "/limit": c_limit, "/slots": c_slots,
-    "/pause": c_pause, "/resume": c_resume, "/status": c_status,
+    "/pause": c_pause, "/resume": c_resume, "/status": c_status, "/run": c_run, "/check": c_check,
+    "/live": c_live, "/dryrun": c_dryrun,
 }

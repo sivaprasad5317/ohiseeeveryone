@@ -89,6 +89,8 @@ class FakeNet:
         ]
         self._img = None
         self._ids = 1000
+        self.bridge_queue: list[dict] = []   # updates waiting in the bridge Worker
+        self.bridge_acked: list[int] = []
 
     def _id(self):
         self._ids += 1
@@ -96,6 +98,15 @@ class FakeNet:
 
     def __call__(self, method, url, **kw):
         self.calls.append((method, url, kw))
+        # ---- Telegram bridge Worker
+        if url.startswith("https://bridge.example"):
+            if url.endswith("/pull"):
+                return FakeResponse(200, {"updates": list(self.bridge_queue)})
+            if url.endswith("/ack"):
+                ids = (kw.get("json") or {}).get("ids", [])
+                self.bridge_acked += ids
+                self.bridge_queue = [u for u in self.bridge_queue if u["update_id"] not in ids]
+                return FakeResponse(200, {"ok": True})
         # ---- RSS + pages
         if "news.google.com" in url or url.endswith((".xml", "/feed/", ".cms", ".rss")):
             return FakeResponse(200, content=rss(self.rss_items))

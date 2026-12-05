@@ -17,6 +17,10 @@ on:
         description: "Dry run (never posts to Instagram/Facebook)"
         type: boolean
         default: true
+      source:
+        description: "Who started this run (set by the Telegram bridge)"
+        type: string
+        default: github
 
 permissions:
   contents: write   # to push card images to the media branch
@@ -66,10 +70,8 @@ jobs:
           if [ "$EVENT" = "workflow_dispatch" ]; then
             CMD="$IN_COMMAND"
             if [ "$IN_DRY_RUN" = "true" ]; then DRY="--dry-run"; fi
-          elif [ "$LIVE" != "true" ]; then
-            # Scheduled runs stay in dry-run mode until you add the repo variable LIVE=true
-            DRY="--dry-run"
           fi
+          # Otherwise the bot follows /live and /dryrun from Telegram (stays dry until you send /live)
           python -m app "$CMD" $DRY
 
       - name: Tell Telegram if the job crashed

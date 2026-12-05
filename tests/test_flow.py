@@ -7,12 +7,15 @@ from app.usage import Usage
 from fakes import FakeResponse, good_draft
 
 
+_UPD = iter(range(100, 10_000))
+
+
 def owner_msg(text, uid=42):
-    return {"update_id": 1, "message": {"chat": {"id": uid}, "from": {"id": uid}, "text": text}}
+    return {"update_id": next(_UPD), "message": {"chat": {"id": uid}, "from": {"id": uid}, "text": text}}
 
 
-def owner_btn(data, uid=42, upd=2):
-    return {"update_id": upd, "callback_query": {"id": "cb", "data": data, "from": {"id": uid},
+def owner_btn(data, uid=42, upd=None):
+    return {"update_id": upd or next(_UPD), "callback_query": {"id": "cb", "data": data, "from": {"id": uid},
                                                  "message": {"message_id": 5, "chat": {"id": uid}}}}
 
 
@@ -154,7 +157,7 @@ def test_edit_rerenders_and_resends(pipeline, net):
 def test_theme_button_and_new_image(pipeline, net):
     pipeline.step_fetch()
     post = pipeline.step_draft()[0]
-    net.telegram_updates = [owner_btn(f"st:{post['id']}:neon"), owner_btn(f"ni:{post['id']}", upd=3)]
+    net.telegram_updates = [owner_btn(f"st:{post['id']}:neon"), owner_btn(f"ni:{post['id']}")]
     pipeline.step_updates()
     assert post["theme"] == "neon"
     assert net.count("api.cloudflare.com") == 2

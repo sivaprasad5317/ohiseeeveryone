@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 
 from . import http
@@ -24,21 +25,41 @@ def build(args):
     if s.meta_token and s.page_id:
         resolve_ig_user_id(s)
     store = open_store(s, args.local)
-    bot = Bot(s.telegram_token, s.telegram_chat_id, dry_run=args.dry_run)
+    forced = args.dry_run
+    s.dry_run = forced or not is_live(store)
+    bot = Bot(s.telegram_token, s.telegram_chat_id, dry_run=s.dry_run)
     media = Media(s)
     media.open()
-    return Pipeline(s, store, bot, media)
+    p = Pipeline(s, store, bot, media)
+    p.forced_dry = forced
+    return p
 
 
-def cmd_check(args) -> int:
+def is_live(store) -> bool:
+    """Live if you sent /live (Config mode=live). With no choice made yet, the LIVE repo variable decides."""
+    mode = store.cfg("mode")
+    if mode in ("live", "dry"):
+        return mode == "live"
+    return os.environ.get("LIVE", "").lower() == "true"
+
+
+def cmd_check(args, notify: bool = True) -> int:
     """Test every key and connection. Posts nothing, spends no image or text quota."""
+    ok, _ = run_checks(notify=notify)
+    return 0 if ok else 1
+
+
+def run_checks(notify: bool = True) -> tuple[bool, list[str]]:
     s = Settings()
     ok = True
+    out: list[str] = []
 
     def line(good: bool, what: str, detail: str = "") -> None:
         nonlocal ok
         ok &= good
-        print(f"{'✅' if good else '❌'} {what}{': ' + detail if detail else ''}")
+        text = f"{'✅' if good else '❌'} {what}{': ' + detail if detail else ''}"
+        out.append(text)
+        print(text)
 
     miss = s.missing()
     line(not miss, "secrets present", ", ".join(miss) if miss else "all required")
@@ -104,7 +125,7 @@ def cmd_check(args) -> int:
     except Exception as e:
         line(False, "Meta", type(e).__name__)
     print("\nAll good! ✨" if ok else "\nSome checks failed. See README → Troubleshooting.")
-    if s.telegram_token and s.telegram_chat_id:
+    if notify and s.telegram_token and s.telegram_chat_id:
         try:
             from .telegram_bot import Bot
 
@@ -112,7 +133,7 @@ def cmd_check(args) -> int:
                                                             + "See the GitHub Actions log for details.")
         except Exception:
             pass
-    return 0 if ok else 1
+    return ok, out
 
 
 def main(argv=None) -> int:
@@ -141,7 +162,7 @@ def main(argv=None) -> int:
     if args.command == "run":
         p.run()
     elif args.command == "fetch":
-        p.step_fetch()
+        p.step_fetch(force=True)
         from .ranker import ranked
 
         for s in ranked(p.store, p.now, limit=10):
@@ -157,7 +178,7 @@ def main(argv=None) -> int:
             if st:
                 p.draft_story(st, announce_block=True)
         else:
-            p.step_fetch()
+            p.step_fetch(force=True)
             p.step_draft()
         p.store.flush()
         p.media.sync("draft")
