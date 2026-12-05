@@ -136,6 +136,8 @@ Themes: `maroon_gold` (default), `teal_navy`, `neon`, `festive`. Size 1080×1350
 
 ## 💻 For developers
 
+Relay test: `node tests/js/worker.test.mjs`.
+
 ```bash
 pip install -r requirements.txt
 cp .env.example .env              # fill in for local runs
