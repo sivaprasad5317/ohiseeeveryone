@@ -1,0 +1,306 @@
+"""One run: Telegram updates → fetch → draft → expire → post. Each step fails independently."""
+from __future__ import annotations
+
+import json
+import logging
+import random
+import traceback
+from datetime import datetime, timedelta
+
+from . import commands, ranker, scheduler, sources_ig, sources_rss
+from .composer import CardSpec, render_carousel
+from .composer.placeholder import stage
+from .config import MAX_WAITING_DRAFTS, Settings, now_ist
+from .gemini import Gemini, GeminiError
+from .imagegen import ImageError, generate
+from .meta import Meta, MetaError
+from .safety import check_story
+from .sheets import Store
+from .storage import Media
+from .telegram_bot import Bot
+from .usage import LimitReached, Usage
+
+log = logging.getLogger("main")
+THEMES = ["maroon_gold", "teal_navy", "neon", "festive"]
+TEMPLATES = ["boxoffice", "announcement", "headline", "event"]
+
+
+class Pipeline:
+    def __init__(self, settings: Settings, store: Store, bot: Bot, media: Media) -> None:
+        self.s = settings
+        self.store = store
+        self.bot = bot
+        self.media = media
+        self.usage = Usage(store, notify=self._notify_quiet)
+        self.gemini = Gemini(settings, self.usage)
+        self.meta = Meta(settings, self.usage)
+        self.now = now_ist()
+
+    # ---------------------------------------------------------------- helpers
+    def _notify_quiet(self, text: str) -> None:
+        try:
+            self.bot.send(text)
+        except Exception:
+            log.exception("telegram notify failed")
+
+    def report_error(self, step: str, e: Exception) -> None:
+        """Tell the owner, but don't repeat the same error more than once every 3 hours."""
+        sig = f"{step}:{type(e).__name__}:{str(e)[:80]}"
+        last_sig, _, last_at = self.store.cfg("last_error").partition("@")
+        try:
+            recent = last_sig == sig and self.now - datetime.fromisoformat(last_at) < timedelta(hours=3)
+        except ValueError:
+            recent = False
+        log.error("%s failed: %s\n%s", step, e, traceback.format_exc(limit=3))
+        if not recent:
+            self.store.set_cfg("last_error", f"{sig}@{self.now.isoformat(timespec='minutes')}")
+            self._notify_quiet(f"⚠️ {step} failed: {str(e)[:500]}")
+
+    def stamp(self, post: dict) -> None:
+        post["updated_at"] = now_ist().isoformat(timespec="minutes")
+        self.store.touch("Posts")
+
+    # ---------------------------------------------------------------- drafting
+    def draft_story(self, story: dict, announce_block: bool = False) -> dict | None:
+        text = f"{story.get('title', '')} {story.get('summary', '')}"
+        outlets = [o for o in str(story.get("outlets", "")).split(" | ") if o] + [story.get("url", "")]
+        ok, why = check_story(text, outlets, story.get("status", "rumour"))
+        if not ok:
+            story["used"] = f"blocked: {why}"
+            self.store.touch("Stories")
+            if announce_block:
+                self.bot.send(f"🚫 Not drafting this one: {why}.\n{story.get('title')}")
+            log.info("blocked story %s: %s", story["id"], why)
+            return None
+        hint = f"Default theme preference: {self.store.cfg('default_theme')} (change it if the mood clearly fits another)."
+        d = self.gemini.draft(story, extra=hint)
+        pid = self.store.next_post_id()
+        post = {
+            "id": pid, "story_id": story["id"], "format": self.store.cfg("default_format") or "carousel",
+            "template": d.template, "theme": d.theme, "kicker": d.kicker, "title": d.title,
+            "stat_value": d.stat_value or "", "stat_label": d.stat_label or "", "ribbon_text": d.ribbon_text,
+            "headline": d.headline or "", "slides": json.dumps(d.slides, ensure_ascii=False),
+            "ig_caption": d.instagram_caption, "fb_caption": d.facebook_caption, "image_urls": "[]",
+            "state": "drafted", "ig_url": "", "fb_url": "", "error": "", "created_at": self.now.isoformat(timespec="minutes"),
+            "approved_at": "", "posted_at": "", "status": d.status, "image_prompt": d.image_prompt,
+            "seed": random.randint(1, 2**31 - 1), "version": 0, "ig_media_id": "", "fb_post_id": "",
+            "category": d.category, "outlet": d.source_outlet or story.get("source", ""),
+            "rumour_word": "RUMOUR" if story.get("source_type") == "ig" else "REPORTEDLY",
+        }
+        self.store.rows("Posts").append(post)
+        story["used"] = str(pid)
+        self.store.touch("Stories")
+        self.stamp(post)
+        note = self.render(post, new_background=True)
+        self.send_preview(post, note)
+        return post
+
+    def spec(self, post: dict) -> CardSpec:
+        return CardSpec(template=post["template"], theme=post["theme"], kicker=post.get("kicker", ""),
+                        title=post.get("title", ""), stat_value=post.get("stat_value", ""),
+                        stat_label=post.get("stat_label", ""), ribbon_text=post.get("ribbon_text", ""),
+                        headline=post.get("headline", ""), status=post.get("status", "confirmed"),
+                        rumour_word=post.get("rumour_word") or "RUMOUR",
+                        slides=json.loads(post.get("slides") or "[]"))
+
+    def render(self, post: dict, new_background: bool = False) -> str:
+        """(Re)render all cards. Returns a note for the preview (e.g. placeholder warning)."""
+        note = ""
+        bg = None if new_background else self.media.load_bg(post)
+        if bg is None:
+            story = self.store.story(post["story_id"]) or {}
+            try:
+                bg = generate(self.s, self.usage, post["image_prompt"], post["template"], int(post["seed"]),
+                              story_text=f"{story.get('title', '')} {story.get('summary', '')}")
+            except (ImageError, LimitReached, OSError) as e:
+                log.warning("image generation failed: %s", e)
+                bg = stage(post["theme"])
+                note = f"⚠️ Placeholder background ({str(e)[:120]}). Tap 🎨 New image to retry."
+        if post.get("template") == "boxoffice" and not post.get("stat_value"):
+            post["template"] = "announcement"
+        post["version"] = int(post.get("version") or 0) + 1
+        images = render_carousel(self.spec(post), bg)
+        paths = self.media.save(post, images, bg)
+        post["image_urls"] = json.dumps(paths)
+        self.stamp(post)
+        return note
+
+    def send_preview(self, post: dict, note: str = "") -> None:
+        files = self.media.files(post)
+        if post.get("format") == "single":
+            files = files[:1]
+        self.bot.album(files)
+        badge = "⚠️ RUMOUR" if post.get("status") == "rumour" else "✅ CONFIRMED"
+        head = (f"📝 Draft #{post['id']} · {post.get('category', '')} · {badge}\n"
+                f"Format: {post['format']} · Template: {post['template']} · Theme: {post['theme']}\n")
+        if note:
+            head += note + "\n"
+        body = f"\n📸 INSTAGRAM\n{post['ig_caption']}\n\n📘 FACEBOOK\n{post['fb_caption']}"
+        text = head + body
+        if len(text) > 4000:
+            text = text[:3990] + "…"
+        pid = post["id"]
+        self.bot.send(text, buttons=[
+            [("✅ Approve", f"ap:{pid}"), ("🖼 Single", f"f1:{pid}"), ("🎠 Carousel", f"fc:{pid}")],
+            [("🎨 New image", f"ni:{pid}"), ("🎭 Change theme", f"th:{pid}"), ("🧩 Change template", f"tp:{pid}")],
+            [("✍️ New text", f"nt:{pid}"), ("⏭ Skip", f"sk:{pid}")],
+        ])
+
+    def new_text(self, post: dict) -> None:
+        story = self.store.story(post["story_id"]) or {"title": post["title"], "status": post["status"]}
+        d = self.gemini.draft(story, extra="Write a fresh angle: different hook, kicker and slides.",
+                              keep={"template": post["template"], "theme": post["theme"]})
+        post.update({"kicker": d.kicker, "title": d.title, "stat_value": d.stat_value or "",
+                     "stat_label": d.stat_label or "", "ribbon_text": d.ribbon_text, "headline": d.headline or "",
+                     "slides": json.dumps(d.slides, ensure_ascii=False), "ig_caption": d.instagram_caption,
+                     "fb_caption": d.facebook_caption})
+        self.render(post)
+
+    def new_image(self, post: dict) -> str:
+        story = self.store.story(post["story_id"]) or {"title": post["title"]}
+        post["image_prompt"] = self.gemini.new_image_prompt(story, post["template"], post["theme"])
+        post["seed"] = random.randint(1, 2**31 - 1)
+        return self.render(post, new_background=True)
+
+    # ---------------------------------------------------------------- posting
+    def publish(self, post: dict, force: bool = False) -> None:
+        if self.s.dry_run:
+            self.bot.send(f"🧪 Would publish #{post['id']} now ({post['format']}) to Instagram + Facebook. "
+                          "Nothing was posted (dry run).")
+            log.info("dry run: would publish %s", post["id"])
+            return
+        if not scheduler.can_post_more(self.store, self.now) and not post.get("ig_url") and not post.get("fb_url"):
+            self.bot.send(f"⏸ Daily limit reached ({scheduler.daily_limit(self.store)} in 24h). #{post['id']} waits.")
+            return
+        prev_state = post["state"]
+        post["state"] = "posting"
+        self.stamp(post)
+        self.store.flush("Posts")
+        self.media.sync(f"post {post['id']}")
+        urls = self.media.urls(post)
+        if post.get("format") == "single":
+            urls = urls[:1]
+        bad = self.media.check_urls(urls)
+        if bad:
+            post["state"] = prev_state
+            post["error"] = "image URLs not reachable yet; will retry next run"
+            self.stamp(post)
+            self.store.flush("Posts")
+            return
+        errors = []
+        if not post.get("ig_url"):
+            try:
+                if self.meta.ig_quota_left() <= 0:
+                    raise MetaError("Instagram 24h publishing quota used up")
+                media_id, link = self.meta.ig_publish(urls, post["ig_caption"])
+                post["ig_media_id"], post["ig_url"] = media_id, link or "posted"
+                self.stamp(post)
+                self.store.flush("Posts")  # record at once so we never double-post
+            except (MetaError, LimitReached) as e:
+                errors.append(f"Instagram: {e}")
+        if not post.get("fb_url"):
+            try:
+                fb_id, link = self.meta.fb_publish(urls, post["fb_caption"])
+                post["fb_post_id"], post["fb_url"] = fb_id, link
+                self.stamp(post)
+                self.store.flush("Posts")
+            except (MetaError, LimitReached) as e:
+                errors.append(f"Facebook: {e}")
+        post["error"] = " | ".join(errors)
+        if post.get("ig_url") or post.get("fb_url"):
+            post["state"] = "posted"
+            post["posted_at"] = post.get("posted_at") or now_ist().isoformat(timespec="minutes")
+        else:
+            post["state"] = "failed"
+        self.stamp(post)
+        self.store.flush("Posts")
+        lines = [f"🚀 #{post['id']} {'posted' if post['state'] == 'posted' else 'FAILED'}"]
+        if post.get("ig_url"):
+            lines.append(f"📸 {post['ig_url']}")
+        if post.get("fb_url"):
+            lines.append(f"📘 {post['fb_url']}")
+        if errors:
+            lines.append("⚠️ " + "\n⚠️ ".join(errors))
+        self.bot.send("\n".join(lines))
+
+    # ---------------------------------------------------------------- run steps
+    def step_updates(self) -> None:
+        offset = self.store.cfg_int("telegram_update_offset", 0)
+        updates = self.bot.updates(offset)
+        for u in updates:
+            self.store.set_cfg("telegram_update_offset", int(u["update_id"]) + 1)
+            if not self.bot.is_owner(u):
+                continue
+            try:
+                commands.handle(self, u)
+            except Exception as e:
+                self.report_error("command", e)
+            self.store.flush("Config")
+
+    def step_fetch(self) -> list[dict]:
+        items = sources_rss.fetch_all(self.store)
+        try:
+            items += sources_ig.fetch_watchlist(self.s, self.store, self.usage)
+        except Exception as e:
+            self.report_error("instagram watchlist", e)
+        new = ranker.merge_items(self.store, items, self.now)
+        last = self.store.cfg("last_group_at")
+        try:
+            hour_passed = not last or self.now - datetime.fromisoformat(last) >= timedelta(hours=1)
+        except ValueError:
+            hour_passed = True
+        if len(new) >= 3 and hour_passed and self.usage.left("gemini") > 40:  # at most one grouping call per hour
+            fresh = [s for s in self.store.rows("Stories") if not s.get("used")][-40:]
+            self.store.set_cfg("last_group_at", self.now.isoformat(timespec="minutes"))
+            try:
+                ranker.apply_groups(self.store, self.gemini.group(fresh))
+            except (GeminiError, LimitReached) as e:
+                log.info("grouping skipped: %s", e)
+        log.info("fetch: %d items, %d new stories", len(items), len(new))
+        return new
+
+    def step_draft(self, max_new: int = 1) -> list[dict]:
+        if self.store.cfg("paused") == "yes":
+            return []
+        made = []
+        while len(made) < max_new and scheduler.waiting_drafts(self.store) < MAX_WAITING_DRAFTS:
+            if not scheduler.can_post_more(self.store, self.now):
+                break
+            top = ranker.ranked(self.store, self.now, limit=5)
+            if not top:
+                break
+            post = self.draft_story(top[0])
+            if post:
+                made.append(post)
+            self.store.flush("Stories", "Posts", "Config")
+        return made
+
+    def step_expire(self) -> None:
+        for p in scheduler.expire(self.store, self.now):
+            log.info("expired #%s", p["id"])
+
+    def step_post(self) -> None:
+        post = scheduler.due_post(self.store, self.now)
+        if post:
+            self.publish(post)
+
+    def run(self) -> None:
+        for name, fn in (("telegram", self.step_updates), ("fetch", self.step_fetch), ("draft", self.step_draft),
+                         ("expire", self.step_expire), ("post", self.step_post)):
+            try:
+                fn()
+            except LimitReached as e:
+                log.warning("%s stopped: limit reached for %s", name, e)
+            except Exception as e:
+                self.report_error(name, e)
+            finally:
+                try:
+                    self.store.flush()
+                except Exception as e:
+                    log.error("sheet flush failed: %s", e)
+        try:
+            self.media.prune(self.store.rows("Posts"))
+            self.media.sync(f"run {self.now:%Y-%m-%d %H:%M}")
+        except Exception as e:
+            self.report_error("media sync", e)
+        self.store.flush()

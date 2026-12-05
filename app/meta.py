@@ -1,0 +1,102 @@
+"""Facebook Page + Instagram publishing through the official Graph API."""
+from __future__ import annotations
+
+import logging
+import os
+import time
+
+from . import http
+
+log = logging.getLogger("meta")
+
+
+class MetaError(RuntimeError):
+    pass
+
+
+class Meta:
+    def __init__(self, settings, usage) -> None:
+        self.s = settings
+        self.usage = usage
+        self.base = f"https://graph.facebook.com/{settings.graph_version}"
+        self.poll_wait = 0 if os.environ.get("OISE_NO_SLEEP") else 5
+
+    def _req(self, method: str, path: str, **params) -> dict:
+        self.usage.check("meta")
+        params["access_token"] = self.s.meta_token
+        if method == "GET":
+            r = http.request("GET", f"{self.base}/{path}", params=params, timeout=60)
+        else:
+            r = http.request(method, f"{self.base}/{path}", data=params, timeout=120)
+        self.usage.add("meta")
+        try:
+            data = r.json()
+        except ValueError:
+            data = {}
+        if r.status_code >= 400 or "error" in data:
+            err = data.get("error") or {}
+            raise MetaError(f"{err.get('message', f'HTTP {r.status_code}')} (code {err.get('code', '?')})")
+        return data
+
+    # ---- Instagram
+    def ig_quota_left(self) -> int:
+        d = self._req("GET", f"{self.s.ig_user_id}/content_publishing_limit", fields="quota_usage,config")
+        row = (d.get("data") or [{}])[0]
+        total = int((row.get("config") or {}).get("quota_total") or 25)
+        return total - int(row.get("quota_usage") or 0)
+
+    def _wait_finished(self, container_id: str, tries: int = 24) -> None:
+        for _ in range(tries):
+            st = self._req("GET", container_id, fields="status_code,status").get("status_code")
+            if st == "FINISHED":
+                return
+            if st in ("ERROR", "EXPIRED"):
+                raise MetaError(f"Instagram container {st}")
+            time.sleep(self.poll_wait)
+        raise MetaError("Instagram container not ready in time")
+
+    def ig_publish(self, urls: list[str], caption: str, on_container=None) -> tuple[str, str]:
+        """Returns (media_id, permalink)."""
+        uid = self.s.ig_user_id
+        if len(urls) == 1:
+            cid = self._req("POST", f"{uid}/media", image_url=urls[0], caption=caption)["id"]
+        else:
+            children = []
+            for u in urls[:10]:
+                children.append(self._req("POST", f"{uid}/media", image_url=u, is_carousel_item="true")["id"])
+            for c in children:
+                self._wait_finished(c)
+            cid = self._req("POST", f"{uid}/media", media_type="CAROUSEL", children=",".join(children),
+                            caption=caption)["id"]
+        if on_container:
+            on_container(cid)
+        self._wait_finished(cid)
+        media_id = self._req("POST", f"{uid}/media_publish", creation_id=cid)["id"]
+        link = self._req("GET", media_id, fields="permalink").get("permalink", "")
+        return media_id, link
+
+    # ---- Facebook
+    def fb_publish(self, urls: list[str], caption: str) -> tuple[str, str]:
+        """Returns (post_id, url)."""
+        pid = self.s.page_id
+        if len(urls) == 1:
+            d = self._req("POST", f"{pid}/photos", url=urls[0], caption=caption, published="true")
+            post_id = d.get("post_id") or d["id"]
+        else:
+            media = []
+            for u in urls[:10]:
+                ph = self._req("POST", f"{pid}/photos", url=u, published="false")
+                media.append({"media_fbid": ph["id"]})
+            params = {"message": caption}
+            for i, m in enumerate(media):
+                params[f"attached_media[{i}]"] = f'{{"media_fbid":"{m["media_fbid"]}"}}'
+            post_id = self._req("POST", f"{pid}/feed", **params)["id"]
+        return post_id, f"https://www.facebook.com/{post_id}"
+
+    def fb_delete(self, post_id: str) -> None:
+        self._req("DELETE", post_id)
+
+    def ig_delete(self, media_id: str) -> None:
+        """Meta announced an IG media delete endpoint (Dec 2025). If this account/version refuses it,
+        the caller falls back to sending the permalink for manual deletion."""
+        self._req("DELETE", media_id)

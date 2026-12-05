@@ -1,0 +1,82 @@
+name: run
+
+on:
+  schedule:
+    # Every 15 min from 07:00 to 23:45 IST (IST = UTC+5:30)
+    - cron: "30,45 1 * * *"   # 07:00, 07:15 IST
+    - cron: "*/15 2-17 * * *" # 07:30 … 23:15 IST
+    - cron: "0,15 18 * * *"   # 23:30, 23:45 IST
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "What to run"
+        type: choice
+        options: [check, run, fetch, draft]
+        default: check
+      dry_run:
+        description: "Dry run (never posts to Instagram/Facebook)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write   # to push card images to the media branch
+
+concurrency:
+  group: oise-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      SHEET_ID: ${{ secrets.SHEET_ID }}
+      META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
+      PAGE_ID: ${{ secrets.PAGE_ID }}
+      IG_USER_ID: ${{ secrets.IG_USER_ID }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+      CF_IMAGE_MODEL: ${{ vars.CF_IMAGE_MODEL }}
+      GRAPH_API_VERSION: ${{ vars.GRAPH_API_VERSION }}
+      LIVE: ${{ vars.LIVE }}
+      EVENT: ${{ github.event_name }}
+      IN_COMMAND: ${{ inputs.command }}
+      IN_DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Run the bot
+        run: |
+          CMD=run
+          DRY=""
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            CMD="$IN_COMMAND"
+            if [ "$IN_DRY_RUN" = "true" ]; then DRY="--dry-run"; fi
+          elif [ "$LIVE" != "true" ]; then
+            # Scheduled runs stay in dry-run mode until you add the repo variable LIVE=true
+            DRY="--dry-run"
+          fi
+          python -m app "$CMD" $DRY
+
+      - name: Tell Telegram if the job crashed
+        if: failure()
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          curl -s -o /dev/null -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=⚠️ The bot's GitHub run failed: ${RUN_URL}"
