@@ -38,7 +38,7 @@ class Pipeline:
         self.forced_dry = settings.dry_run  # e.g. GitHub "dry run" tick
         self.report_run = False
         self.force_fetch = False
-        self.stats: dict[str, int] = {}
+        self.stats: dict = {}
 
     # ---------------------------------------------------------------- helpers
     def _notify_quiet(self, text: str) -> None:
@@ -56,6 +56,9 @@ class Pipeline:
         except ValueError:
             recent = False
         log.error("%s failed: %s\n%s", step, e, traceback.format_exc(limit=3))
+        if self.report_run:  # you asked for this run (/run): always tell, in the summary
+            self.stats.setdefault("errors", []).append(f"{step}: {str(e)[:300]}")
+            return
         if not recent:
             self.store.set_cfg("last_error", f"{sig}@{self.now.isoformat(timespec='minutes')}")
             self._notify_quiet(f"⚠️ {step} failed: {str(e)[:500]}")
@@ -368,6 +371,10 @@ class Pipeline:
         self.store.flush()
         if self.report_run:
             st = self.stats
-            self._notify_quiet(f"✅ Run finished: {st.get('new_stories', 0)} new stories, "
-                               f"{st.get('new_drafts', 0)} new drafts. "
+            ns, nd = st.get("new_stories", 0), st.get("new_drafts", 0)
+            errs = st.get("errors", [])
+            head = "✅ Run finished" if not errs else "⚠️ Run finished with problems"
+            why = "".join(f"\n• {e}" for e in errs)
+            self._notify_quiet(f"{head}: {ns} new {'story' if ns == 1 else 'stories'}, "
+                               f"{nd} new {'draft' if nd == 1 else 'drafts'}.{why}\n"
                                f"Mode: {'🧪 dry run' if self.s.dry_run else '🔴 LIVE'}. /queue to see what's waiting.")

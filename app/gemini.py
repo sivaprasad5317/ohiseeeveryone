@@ -55,6 +55,7 @@ class Gemini:
         self.s = settings
         self.usage = usage
         self._model: str | None = None
+        self._names: list[str] = []
 
     # ---- model
     def model(self) -> str:
@@ -66,6 +67,7 @@ class Gemini:
             raise GeminiError(f"could not list Gemini models (HTTP {r.status_code}); check GEMINI_API_KEY")
         names = [m["name"].removeprefix("models/") for m in r.json().get("models", [])
                  if "generateContent" in m.get("supportedGenerationMethods", [])]
+        self._names = names
         want = self.s.gemini_model.removeprefix("models/")
         if want:
             if want not in names:
@@ -85,9 +87,22 @@ class Gemini:
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {"responseMimeType": "application/json", "temperature": temperature},
         }
-        r = http.request("POST", f"{BASE}/models/{self.model()}:generateContent", json=body,
-                         headers={"x-goog-api-key": self.s.gemini_api_key}, timeout=90)
-        self.usage.add("gemini")
+        tried: list[str] = []
+        while True:
+            model = self.model()
+            tried.append(model)
+            r = http.request("POST", f"{BASE}/models/{model}:generateContent", json=body,
+                             headers={"x-goog-api-key": self.s.gemini_api_key}, timeout=90)
+            self.usage.add("gemini")
+            if r.status_code not in (500, 502, 503, 504):
+                break
+            # Google's busy ("high demand"): try another free Flash model before giving up
+            nxt = next((m for m in backup_models(self._names, model) if m not in tried), None)
+            if not nxt or len(tried) >= 3 or self.usage.left("gemini") < 5:
+                raise GeminiError(f"Gemini is overloaded right now (HTTP {r.status_code}, tried "
+                                  f"{', '.join(tried)}). Try /run again in a few minutes.")
+            log.warning("Gemini %s busy (HTTP %s), switching to %s", model, r.status_code, nxt)
+            self._model = nxt
         if r.status_code == 429:
             raise GeminiError("Gemini free quota hit (429). Will retry next run.")
         if r.status_code >= 400:
@@ -190,6 +205,15 @@ def pick_model(names: list[str]) -> str:
         return (float(nums[0]) if nums else 0.0, "lite" not in n)
 
     return sorted(flash, key=ver, reverse=True)[0]
+
+
+def backup_models(names: list[str], current: str) -> list[str]:
+    """Other free Flash models to try when the current one is overloaded, best first."""
+    bad = ("pro", "image", "tts", "live", "audio", "embedding", "exp", "preview", "thinking", "native")
+    out = [n for n in ("gemini-flash-latest", "gemini-flash-lite-latest") if n in names]
+    rest = [n for n in names if "flash" in n and not any(b in n for b in bad) and n not in out]
+    rest.sort(key=lambda n: (float((re.findall(r"\d+(?:\.\d+)?", n) or ["0"])[0]), "lite" not in n), reverse=True)
+    return [n for n in out + rest if n != current]
 
 
 FALLBACKS = {

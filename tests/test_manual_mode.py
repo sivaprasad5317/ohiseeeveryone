@@ -76,3 +76,21 @@ def test_cleanup(pipeline, net):
     pipeline.step_updates()
     assert [s["id"] for s in pipeline.store.rows("Stories")] == ["b"]
     assert [x["id"] for x in pipeline.store.rows("Posts")] == [3]
+
+
+def test_busy_gemini_switches_model(pipeline, net):
+    net.gemini_busy = {"gemini-flash-latest"}
+    pipeline.step_fetch()
+    assert pipeline.step_draft()  # drafted with the backup model
+    assert net.count(r"gemini-3\.5-flash:generateContent") >= 1
+
+
+def test_run_reports_errors_every_time(pipeline, net):
+    net.gemini_busy = {"gemini-flash-latest", "gemini-3.5-flash"}
+    for _ in range(2):
+        net.telegram_updates = [owner_msg("/run")]
+        pipeline.force_fetch = pipeline.report_run = False
+        pipeline.stats = {}
+        pipeline.run()
+    msgs = [t for t in tg_texts(net) if "Run finished with problems" in t]
+    assert len(msgs) == 2 and "overloaded" in msgs[-1]

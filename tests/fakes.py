@@ -91,6 +91,7 @@ class FakeNet:
         self._ids = 1000
         self.bridge_queue: list[dict] = []   # updates waiting in the bridge Worker
         self.bridge_acked: list[int] = []
+        self.gemini_busy: set[str] = set()   # model names that answer 503 "high demand"
 
     def _id(self):
         self._ids += 1
@@ -118,6 +119,8 @@ class FakeNet:
                 return FakeResponse(200, {"models": [
                     {"name": "models/gemini-flash-latest", "supportedGenerationMethods": ["generateContent"]},
                     {"name": "models/gemini-3.5-flash", "supportedGenerationMethods": ["generateContent"]}]})
+            if any(f"/models/{m}:" in url for m in self.gemini_busy):
+                return FakeResponse(503, {"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}})
             body = kw.get("json") or {}
             sys_text = json.dumps(body.get("systemInstruction", {}))
             if "Group news headlines" in sys_text:

@@ -265,7 +265,7 @@ def c_next(p, a, r):
 
 def c_post(p, a, r):
     if not a:
-        p.bot.send("Usage: /post <id> [now]")
+        p.bot.send("Usage: /post <id> (posts now) · /post <id> later (next slot). /queue shows the ids.")
         return
     post = _post(p, a[0])
     if not post:
@@ -537,7 +537,7 @@ def c_status(p, a, r):
 
 COMMANDS = {
     "/help": c_help, "/start": c_help, "/topic": c_topic, "/find": c_find, "/queue": c_queue, "/next": c_next,
-    "/post": c_post, "/skip": c_skip, "/format": c_format, "/theme": c_theme, "/template": c_template,
+    "/post": c_post, "/postnow": c_post, "/skip": c_skip, "/format": c_format, "/theme": c_theme, "/template": c_template,
     "/edit": c_edit, "/delete": c_delete, "/watch": c_watch, "/unwatch": c_unwatch, "/watchlist": c_watchlist,
     "/feeds": c_feeds, "/feedadd": c_feedadd, "/feedremove": c_feedremove, "/limit": c_limit, "/slots": c_slots,
     "/pause": c_pause, "/resume": c_resume, "/status": c_status, "/run": c_run, "/check": c_check,
