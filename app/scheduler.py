@@ -45,13 +45,45 @@ def can_post_more(store, now: datetime) -> bool:
     return n < daily_limit(store) and n < C.HARD_CAP_POSTS_PER_DAY
 
 
-def slot_times(store, day: datetime) -> list[datetime]:
+def _times(store, key: str) -> list[tuple[int, int]]:
     try:
-        slots = parse_slots(store.cfg("post_slots"))
+        return parse_slots(store.cfg(key))
     except ValueError:
-        slots = parse_slots(C.CONFIG_DEFAULTS["post_slots"])
+        return parse_slots(C.CONFIG_DEFAULTS[key])
+
+
+def slot_times(store, day: datetime) -> list[datetime]:
+    """Posting times. With auto on, the automatic check times are posting times too, so a post you approve
+    soon after a check goes out right away."""
+    slots = set(_times(store, "post_slots"))
+    if store.cfg("auto") == "yes":
+        slots |= set(_times(store, "auto_times"))
     d = day.astimezone(IST)
-    return [d.replace(hour=h, minute=m, second=0, microsecond=0) for h, m in slots]
+    return [d.replace(hour=h, minute=m, second=0, microsecond=0) for h, m in sorted(slots)]
+
+
+def auto_check_due(store, now: datetime, window_h: int = 2) -> str | None:
+    """Key of the automatic news check that should run now (e.g. '2026-12-07 13:00'), or None.
+    A check that started more than `window_h` hours ago is skipped (bot was down)."""
+    if store.cfg("auto") != "yes":
+        return None
+    d = now.astimezone(IST)
+    started = [d.replace(hour=h, minute=m, second=0, microsecond=0) for h, m in _times(store, "auto_times")]
+    started = [t for t in started if t <= d]
+    if not started or d - started[-1] > timedelta(hours=window_h):
+        return None
+    key = f"{started[-1]:%Y-%m-%d %H:%M}"
+    return None if store.cfg("auto_done") == key else key
+
+
+def next_auto_check(store, now: datetime) -> str:
+    d = now.astimezone(IST)
+    for day in (d, d + timedelta(days=1)):
+        for h, m in _times(store, "auto_times"):
+            t = day.replace(hour=h, minute=m, second=0, microsecond=0)
+            if t > d:
+                return f"{t:%a %H:%M}"
+    return "-"
 
 
 def current_slot(store, now: datetime) -> datetime | None:

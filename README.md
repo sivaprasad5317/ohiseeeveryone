@@ -61,8 +61,12 @@ always forces dry run for that run.
   (default 09:00, 11:00, 13:00, 15:00, 17:30, 19:30, 21:30 IST; change with `/slots`). One post per slot.
   A slot stays open for 3 hours, and slots are checked every 15 minutes from 07:00 to midnight IST.
 - **Nothing ever posts without your OK.** Drafts and approvals left for 12 hours expire.
+- **Automatic checks (`/auto on`):** at 09:00, 13:00, 16:00 and 21:00 IST the bot finds one fresh story and
+  sends you the draft. Tap ✅ Approve and it posts within a minute (if you approve within 3 hours of the check;
+  later than that, it waits for the next slot). Ignore it and it's skipped at the next check. Approved posts are
+  never skipped. A check missed by more than 2 hours (e.g. GitHub was late) is not done late.
 - **Background cost:** with auto off, the 15-minute checks use no AI and no Meta calls unless an approved
-  post is due. With `/auto on`, at most one draft is made per slot, and only when nothing is waiting.
+  post is due. With `/auto on`, AI is used only at the check times: one draft per check.
 
 ## 📲 Phone cheat sheet
 
@@ -84,7 +88,8 @@ always forces dry run for that run.
 | `/limit` · `/limit 5` | Posts in last 24h / set max (1–25) |
 | `/slots 09:00,13:00,19:30` | Posting times (IST) |
 | `/run` | Finds ONE fresh story and drafts it |
-| `/auto on` · `/auto off` | About an hour before each slot, the bot drafts ONE story for you to approve (off by default) |
+| `/auto on` · `/auto off` | Automatic news checks (off by default): ONE draft at each check time, posted only if you approve |
+| `/autotimes 09:00,13:00,16:00,21:00` | When the automatic checks happen (IST) |
 | `/cleanup` | Removes unused stories and skipped/expired posts from the Sheet |
 | `/check` | Tests every key and connection |
 | `/live` · `/dryrun` | Really post (asks to confirm) / test mode, never posts |

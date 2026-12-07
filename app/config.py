@@ -44,7 +44,11 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "meta_calls_today": "0",
     "alerts_today": "",
     "last_ig_check": "",
-    "auto": "no",              # yes = find + draft news on the 15-min schedule; no = only when you send /run
+    "auto": "no",              # yes = check the news at auto_times and ask you to approve; no = only on /run
+    "auto_times": "09:00,13:00,16:00,21:00",  # IST times for the automatic news check (with /auto on)
+    "auto_done": "",           # last automatic check handled, e.g. "2026-12-07 13:00"
+    "auto_pending": "",        # draft from the last automatic check, waiting for your approval
+    "auto_try": "",            # retries of the current automatic check (if drafting fails)
     "stories_per_fetch": "1",  # how many new stories to save from each news check
 }
 

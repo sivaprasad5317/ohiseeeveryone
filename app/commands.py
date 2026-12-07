@@ -16,7 +16,8 @@ EDITABLE = {"kicker", "title", "stat_value", "stat_label", "ribbon_text", "headl
 
 HELP = """📖 Commands
 • /run: find ONE fresh story + draft it · /check: test all keys
-• /auto on|off: let it find news by itself (default off) · /cleanup: tidy the Sheet
+• /auto on|off: check news at set times and ask you to approve · /autotimes 09:00,13:00,16:00,21:00
+• /cleanup: tidy the Sheet
 • /live: start really posting · /dryrun: test mode (never posts)
 • Paste a link, or /topic <text>: draft it now
 • /find: top 5 fresh stories
@@ -481,10 +482,26 @@ def c_auto(p, a, r):
     if a and a[0].lower() in ("on", "off"):
         p.store.set_cfg("auto", "yes" if a[0].lower() == "on" else "no")
     on = p.store.cfg("auto") == "yes"
-    p.bot.send("🤖 Auto is ON: about an hour before each slot the bot drafts ONE story for you to approve. "
-               "Nothing posts without your OK. /auto off to stop."
+    p.bot.send(f"🤖 Auto is ON: at {p.store.cfg('auto_times')} IST the bot checks the news and sends you ONE draft. "
+               "Approve it and it posts right away; ignore it and it's skipped. Nothing posts without your OK. "
+               "/autotimes to change the times, /auto off to stop."
                if on else "✋ Manual: the bot only finds news when you send /run (or paste a link / use /topic). "
                           "/auto on to let it run by itself.")
+
+
+def c_autotimes(p, a, rest):
+    if not rest.strip():
+        p.bot.send(f"🕘 Automatic news checks (IST): {p.store.cfg('auto_times')}\n"
+                   "Change: /autotimes 09:00,13:00,16:00,21:00")
+        return
+    try:
+        times = scheduler.parse_slots(rest.replace(" ", ""))
+    except ValueError as e:
+        p.bot.send(f"{e}\nCurrent: {p.store.cfg('auto_times')}")
+        return
+    p.store.set_cfg("auto_times", ",".join(f"{h:02d}:{m:02d}" for h, m in times))
+    note = "" if p.store.cfg("auto") == "yes" else " (send /auto on to start them)"
+    p.bot.send(f"🕘 Automatic news checks (IST): {p.store.cfg('auto_times')}{note}")
 
 
 def c_cleanup(p, a, r):
@@ -528,7 +545,7 @@ def c_status(p, a, r):
         f"📟 Status ({'PAUSED' if p.store.cfg('paused') == 'yes' else 'running'}) · "
         f"{'🧪 dry run' if p.s.dry_run else '🔴 LIVE'} · "
         f"{'⚡ instant control' if p.store.cfg('bridge_url') else '⏱ checks every 15 min'} · "
-        f"{'🤖 auto' if p.store.cfg('auto') == 'yes' else '✋ manual (/run)'}\n"
+        f"{'🤖 auto, next check ' + scheduler.next_auto_check(p.store, p.now) if p.store.cfg('auto') == 'yes' else '✋ manual (/run)'}\n"
         f"Drafts waiting: {count('drafted')} · Approved (waiting for a slot): {count('approved')}\n"
         f"Posted last 24h: {scheduler.posted_last_24h(posts, p.now)}/{scheduler.daily_limit(p.store)}\n"
         f"Next slot: {scheduler.slot_label(p.store, p.now)}\n"
@@ -542,5 +559,5 @@ COMMANDS = {
     "/edit": c_edit, "/delete": c_delete, "/watch": c_watch, "/unwatch": c_unwatch, "/watchlist": c_watchlist,
     "/feeds": c_feeds, "/feedadd": c_feedadd, "/feedremove": c_feedremove, "/limit": c_limit, "/slots": c_slots,
     "/pause": c_pause, "/resume": c_resume, "/status": c_status, "/run": c_run, "/check": c_check,
-    "/live": c_live, "/dryrun": c_dryrun, "/auto": c_auto, "/cleanup": c_cleanup,
+    "/live": c_live, "/dryrun": c_dryrun, "/auto": c_auto, "/autotimes": c_autotimes, "/cleanup": c_cleanup,
 }

@@ -30,21 +30,88 @@ def _at(pipeline, hh, mm):
     pipeline.now = pipeline.now.replace(hour=hh, minute=mm, second=0, microsecond=0)
 
 
-def test_auto_mode_drafts_one_post_before_a_slot(pipeline, net):
-    pipeline.store.set_cfg("post_slots", "09:00,19:30")
-    _at(pipeline, 8, 0)  # an hour before the 09:00 slot
-    net.telegram_updates = [owner_msg("/auto on")]
+def _auto(pipeline, net, hh, mm, msgs=()):
+    _at(pipeline, hh, mm)
+    net.telegram_updates = [owner_msg(m) for m in msgs]
+    pipeline.force_fetch = pipeline.report_run = False
     pipeline.run()
-    assert pipeline.store.cfg("auto") == "yes" and len(pipeline.store.rows("Posts")) == 1
-    pipeline.run()  # one is already waiting: no more AI spent
+
+
+def _new_story(net, title):
+    net.rss_items = [(title, "https://ht.example/" + title.replace(" ", "-"), "Hindustan Times")]
+
+
+def test_auto_check_at_set_times_then_approve_posts_right_away(pipeline, net):
+    pipeline.s.dry_run = False
+    pipeline.store.set_cfg("auto", "yes")
+    _auto(pipeline, net, 8, 50)                       # before 09:00: nothing
+    assert pipeline.store.rows("Posts") == []
+    _auto(pipeline, net, 9, 5)                        # 09:00 check: one draft, asks for approval
+    posts = pipeline.store.rows("Posts")
+    assert len(posts) == 1 and posts[0]["state"] == "drafted"
+    assert any("news check" in t for t in tg_texts(net))
+    _auto(pipeline, net, 9, 20)                       # same check again: no second draft
+    assert len(pipeline.store.rows("Posts")) == 1
+    pid = posts[0]["id"]
+    net.telegram_updates = [owner_btn(f"ap:{pid}")]
+    _at(pipeline, 9, 40)
+    pipeline.run()                                    # approve -> posted in the same run
+    assert posts[0]["state"] == "posted" and posts[0]["ig_url"] and posts[0]["fb_url"]
+
+
+def test_unapproved_auto_draft_is_skipped_at_next_check(pipeline, net):
+    pipeline.s.dry_run = False
+    pipeline.store.set_cfg("auto", "yes")
+    _new_story(net, "Raaka trailer out")
+    _auto(pipeline, net, 9, 5)
+    first = pipeline.store.rows("Posts")[0]
+    _new_story(net, "Jalwa sequel confirmed")
+    _auto(pipeline, net, 13, 5)
+    assert first["state"] == "skipped"
+    second = pipeline.store.rows("Posts")[1]
+    assert second["state"] == "drafted" and "Jalwa" in second["title"] + str(pipeline.store.story(second["story_id"]))
+    assert net.count("graph.facebook.com") == 0       # nothing posted without approval
+    assert any("wasn't approved" in t for t in tg_texts(net))
+
+
+def test_approved_auto_post_is_not_skipped(pipeline, net):
+    pipeline.store.set_cfg("auto", "yes")
+    pipeline.s.dry_run = True
+    _auto(pipeline, net, 9, 5)
+    post = pipeline.store.rows("Posts")[0]
+    net.telegram_updates = [owner_msg(f"/post {post['id']} later")]
+    pipeline.step_updates()
+    _auto(pipeline, net, 13, 5)
+    assert post["state"] == "approved"
+
+
+def test_auto_off_and_paused_do_nothing(pipeline, net):
+    _auto(pipeline, net, 9, 5)
+    assert pipeline.store.rows("Posts") == []
+    pipeline.store.set_cfg("auto", "yes")
+    _auto(pipeline, net, 13, 5, ["/pause"])
+    assert pipeline.store.rows("Posts") == []
+    _auto(pipeline, net, 16, 30)          # still paused
+    assert pipeline.store.rows("Posts") == []
+
+
+def test_missed_check_is_not_done_late(pipeline, net):
+    pipeline.store.set_cfg("auto", "yes")
+    _auto(pipeline, net, 11, 30)           # 09:00 check was 2.5h ago
+    assert pipeline.store.rows("Posts") == []
+
+
+def test_autotimes_command(pipeline, net):
+    net.telegram_updates = [owner_msg("/autotimes 10:00, 18:30"), owner_msg("/auto on")]
+    pipeline.step_updates()
+    assert pipeline.store.cfg("auto_times") == "10:00,18:30" and pipeline.store.cfg("auto") == "yes"
+    _auto(pipeline, net, 18, 40)
     assert len(pipeline.store.rows("Posts")) == 1
 
 
-def test_auto_mode_stays_quiet_far_from_slots(pipeline, net):
-    pipeline.store.set_cfg("post_slots", "09:00,19:30")
+def test_auto_check_off_hours_costs_nothing(pipeline, net):
     pipeline.store.set_cfg("auto", "yes")
-    _at(pipeline, 13, 0)
-    pipeline.run()
+    _auto(pipeline, net, 15, 30)  # 13:00 check window has closed, 16:00 not yet
     assert pipeline.store.rows("Posts") == [] and net.count("generativelanguage") == 0
 
 

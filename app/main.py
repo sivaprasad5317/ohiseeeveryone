@@ -325,29 +325,52 @@ class Pipeline:
         if post:
             self.publish(post)
 
+    # ---------------------------------------------------------------- automatic checks (/auto on)
+    def skip_unapproved_auto_draft(self) -> None:
+        """The draft from the previous automatic check wasn't approved: skip it so it never posts."""
+        pid = self.store.cfg("auto_pending")
+        post = self.store.post(pid) if pid else None
+        if post and post.get("state") == "drafted":
+            post["state"] = "skipped"
+            self.stamp(post)
+            self.bot.send(f"⏭ #{post['id']} wasn't approved, so it was skipped.")
+        self.store.set_cfg("auto_pending", "")
+
+    def auto_draft(self, key: str) -> list[dict]:
+        tries_key, _, n = self.store.cfg("auto_try").partition("#")
+        tries = int(n) + 1 if tries_key == key and n.isdigit() else 1
+        made = self.step_draft(manual=True)
+        if made or tries >= 3:  # don't keep spending quota on a check that keeps failing
+            self.store.set_cfg("auto_done", key)
+        self.store.set_cfg("auto_try", f"{key}#{tries}")
+        if made:
+            pid = made[0]["id"]
+            self.store.set_cfg("auto_pending", pid)
+            self.bot.send(f"🕘 {key[-5:]} news check: tap ✅ Approve on #{pid} and it posts within a minute. "
+                          f"Ignore it and it's skipped at the next check ({scheduler.next_auto_check(self.store, self.now)}).")
+        return made
+
     def run(self) -> None:
         handled = 0
-        def auto_due() -> bool:
-            """Auto mode keeps ONE post ready, made shortly before a slot, so AI quota isn't spent on
-            drafts that would expire unused."""
-            return (self.auto() and self.store.cfg("paused") != "yes"
-                    and scheduler.ready_posts(self.store) == 0 and scheduler.slot_soon(self.store, self.now)
-                    and scheduler.can_post_more(self.store, self.now))
-
-        want_auto = False
+        auto_key: str | None = None
 
         def fetch():
-            nonlocal want_auto  # decided after your Telegram messages are handled (e.g. /auto on, /pause)
-            want_auto = auto_due()
-            if self.force_fetch or want_auto:
-                return self.step_fetch(self.force_fetch)
-            log.info("no news check this run (manual mode, or a post is already ready)")
+            nonlocal auto_key  # decided after your Telegram messages are handled (e.g. /auto on, /pause)
+            if self.store.cfg("paused") != "yes" and scheduler.can_post_more(self.store, self.now):
+                auto_key = scheduler.auto_check_due(self.store, self.now)
+            if auto_key:
+                self.skip_unapproved_auto_draft()
+            if self.force_fetch or auto_key:
+                return self.step_fetch(True)
+            log.info("no news check this run (manual mode, or not a check time)")
             return []
 
         def draft():
             if self.force_fetch:  # /run: exactly one new draft
                 return self.step_draft(manual=True)
-            return self.step_draft() if want_auto else []
+            if auto_key:
+                return self.auto_draft(auto_key)
+            return []
 
         steps = (("telegram", self.step_updates), ("fetch", fetch), ("draft", draft),
                  ("expire", self.step_expire), ("post", self.step_post))
