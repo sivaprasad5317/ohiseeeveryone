@@ -102,6 +102,11 @@ def run_checks(notify: bool = True) -> tuple[bool, list[str]]:
         d = r.json()
         ig = (d.get("instagram_business_account") or {}).get("id", "")
         line(r.status_code == 200, "Facebook Page", d.get("name") or (d.get("error") or {}).get("message", "")[:150])
+        from .meta import page_token_for
+        ptok = page_token_for(s)
+        line(bool(ptok), "Facebook posting token",
+             "using the Page's own token" if ptok else
+             "couldn't get the Page's token: make META_PAGE_TOKEN the Page token from me/accounts (SETUP.md step 6)")
         if not ig:
             line(False, "Instagram linked", "the Page has no Instagram Business account linked (SETUP.md step 6a)")
         elif ig == s.ig_user_id:

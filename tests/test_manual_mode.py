@@ -94,3 +94,30 @@ def test_run_reports_errors_every_time(pipeline, net):
         pipeline.run()
     msgs = [t for t in tg_texts(net) if "Run finished with problems" in t]
     assert len(msgs) == 2 and "overloaded" in msgs[-1]
+
+
+def test_facebook_uses_the_page_token(pipeline, net):
+    pipeline.s.dry_run = False
+    pipeline.step_fetch()
+    post = pipeline.step_draft()[0]
+    net.telegram_updates = [owner_msg(f"/post {post['id']}")]
+    pipeline.step_updates()
+    assert post["fb_url"] and post["ig_url"] and not post["error"]
+    fb = [kw for m, u, kw in net.calls if u.endswith(("/photos", "/feed"))]
+    assert fb and all(kw["data"]["access_token"] == "PAGE-TOKEN" for kw in fb)
+    ig = [kw for m, u, kw in net.calls if u.endswith("/media_publish")]
+    assert ig[0]["data"]["access_token"] != "PAGE-TOKEN"  # Instagram keeps the token that already works
+
+
+def test_retry_posts_only_facebook(pipeline, net):
+    pipeline.s.dry_run = False
+    pipeline.step_fetch()
+    post = pipeline.step_draft()[0]
+    net.meta_fail = {"fb"}
+    net.telegram_updates = [owner_msg(f"/post {post['id']}")]
+    pipeline.step_updates()
+    assert post["ig_url"] and not post["fb_url"]
+    net.meta_fail = set()
+    net.telegram_updates = [owner_msg(f"/post {post['id']}")]
+    pipeline.step_updates()
+    assert post["fb_url"] and net.count(r"/media_publish$") == 1

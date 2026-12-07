@@ -25,6 +25,27 @@ def linked_ig_id(settings) -> str:
         return ""
 
 
+def page_token_for(settings) -> str:
+    """The Page's own access token, fetched with META_PAGE_TOKEN ('' if Facebook won't give one)."""
+    try:
+        r = http.request("GET", f"https://graph.facebook.com/{settings.graph_version}/{settings.page_id}",
+                         params={"fields": "access_token", "access_token": settings.meta_token},
+                         timeout=30, retries=1)
+        tok = str((r.json() or {}).get("access_token") or "")
+    except Exception:
+        return ""
+    if tok:
+        _register_secret(tok)
+    return tok
+
+
+def _register_secret(value: str) -> None:
+    """Make sure a token we fetched at runtime is masked in logs too."""
+    http.EXTRA_SECRETS.add(value)
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::add-mask::{value}", flush=True)  # hide it in the GitHub log too
+
+
 def resolve_ig_user_id(settings) -> str:
     """Use the Page's linked Instagram account. If IG_USER_ID disagrees (a common setup slip), the Page wins."""
     linked = linked_ig_id(settings)
@@ -40,10 +61,18 @@ class Meta:
         self.usage = usage
         self.base = f"https://graph.facebook.com/{settings.graph_version}"
         self.poll_wait = 0 if os.environ.get("OISE_NO_SLEEP") else 5
+        self._page_token: str | None = None
 
-    def _req(self, method: str, path: str, **params) -> dict:
+    def page_token(self) -> str:
+        """Facebook posts must be made with the Page's own token. If META_PAGE_TOKEN is a personal (user)
+        token, ask Facebook for the Page's token with it. Falls back to META_PAGE_TOKEN as given."""
+        if self._page_token is None:
+            self._page_token = page_token_for(self.s) or self.s.meta_token
+        return self._page_token
+
+    def _req(self, method: str, path: str, _token: str | None = None, **params) -> dict:
         self.usage.check("meta")
-        params["access_token"] = self.s.meta_token
+        params["access_token"] = _token or self.s.meta_token
         if method == "GET":
             r = http.request("GET", f"{self.base}/{path}", params=params, timeout=60)
         else:
@@ -99,22 +128,23 @@ class Meta:
     def fb_publish(self, urls: list[str], caption: str) -> tuple[str, str]:
         """Returns (post_id, url)."""
         pid = self.s.page_id
+        tok = self.page_token()
         if len(urls) == 1:
-            d = self._req("POST", f"{pid}/photos", url=urls[0], caption=caption, published="true")
+            d = self._req("POST", f"{pid}/photos", _token=tok, url=urls[0], caption=caption, published="true")
             post_id = d.get("post_id") or d["id"]
         else:
             media = []
             for u in urls[:10]:
-                ph = self._req("POST", f"{pid}/photos", url=u, published="false")
+                ph = self._req("POST", f"{pid}/photos", _token=tok, url=u, published="false")
                 media.append({"media_fbid": ph["id"]})
             params = {"message": caption}
             for i, m in enumerate(media):
                 params[f"attached_media[{i}]"] = f'{{"media_fbid":"{m["media_fbid"]}"}}'
-            post_id = self._req("POST", f"{pid}/feed", **params)["id"]
+            post_id = self._req("POST", f"{pid}/feed", _token=tok, **params)["id"]
         return post_id, f"https://www.facebook.com/{post_id}"
 
     def fb_delete(self, post_id: str) -> None:
-        self._req("DELETE", post_id)
+        self._req("DELETE", post_id, _token=self.page_token())
 
     def ig_delete(self, media_id: str) -> None:
         """Meta announced an IG media delete endpoint (Dec 2025). If this account/version refuses it,

@@ -150,6 +150,11 @@ class FakeNet:
         if "graph.facebook.com" in url:
             path = re.sub(r"^https://graph.facebook.com/v[\d.]+/", "", url)
             data = kw.get("data") or kw.get("params") or {}
+            if data.get("fields") == "access_token":
+                return FakeResponse(200, {"access_token": "PAGE-TOKEN", "id": "page"})
+            if path.endswith("/photos") and data.get("published") == "false" and data.get("access_token") != "PAGE-TOKEN":
+                return FakeResponse(400, {"error": {"message": "(#200) Unpublished posts must be posted to a page "
+                                                               "as the page itself.", "code": 200}})
             if path.endswith("content_publishing_limit"):
                 return FakeResponse(200, {"data": [{"quota_usage": 2, "config": {"quota_total": 25}}]})
             if path.endswith("/media") and method == "POST":

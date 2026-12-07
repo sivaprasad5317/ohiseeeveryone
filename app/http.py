@@ -55,6 +55,9 @@ def request(method: str, url: str, *, retries: int = 3, backoff: float = 2.0, ti
     raise last_exc
 
 
+EXTRA_SECRETS: set[str] = set()  # tokens fetched at runtime (e.g. the Facebook Page token)
+
+
 class RedactFilter(logging.Filter):
     """Masks the value of every secret env var in log output."""
 
@@ -67,7 +70,7 @@ class RedactFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         msg = record.getMessage()
-        for s in self.secrets:
+        for s in [*self.secrets, *EXTRA_SECRETS]:
             if s in msg:
                 msg = msg.replace(s, "***")
         record.msg, record.args = msg, ()
