@@ -54,6 +54,16 @@ always forces dry run for that run.
 
 ---
 
+## ⏰ When things post
+
+- **Right now:** tap 🚀 Post now, or send `/post 12`. Works any time of day or night.
+- **At a slot:** tap ✅ Approve (slot), or send `/post 12 later`. It goes out at the next free slot
+  (default 09:00, 11:00, 13:00, 15:00, 17:30, 19:30, 21:30 IST; change with `/slots`). One post per slot.
+  A slot stays open for 3 hours, and slots are checked every 15 minutes from 07:00 to midnight IST.
+- **Nothing ever posts without your OK.** Drafts and approvals left for 12 hours expire.
+- **Background cost:** with auto off, the 15-minute checks use no AI and no Meta calls unless an approved
+  post is due. With `/auto on`, at most one draft is made per slot, and only when nothing is waiting.
+
 ## 📲 Phone cheat sheet
 
 | Send this | What happens |
@@ -74,7 +84,7 @@ always forces dry run for that run.
 | `/limit` · `/limit 5` | Posts in last 24h / set max (1–25) |
 | `/slots 09:00,13:00,19:30` | Posting times (IST) |
 | `/run` | Finds ONE fresh story and drafts it |
-| `/auto on` · `/auto off` | Let the bot find + draft news by itself every 15 min (off by default) |
+| `/auto on` · `/auto off` | About an hour before each slot, the bot drafts ONE story for you to approve (off by default) |
 | `/cleanup` | Removes unused stories and skipped/expired posts from the Sheet |
 | `/check` | Tests every key and connection |
 | `/live` · `/dryrun` | Really post (asks to confirm) / test mode, never posts |

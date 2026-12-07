@@ -19,17 +19,12 @@ def build(args):
     from .storage import Media
     from .telegram_bot import Bot
 
-    from .meta import resolve_ig_user_id
-
-    s = Settings(dry_run=args.dry_run)
-    if s.meta_token and s.page_id:
-        resolve_ig_user_id(s)
+    s = Settings(dry_run=args.dry_run)  # the Instagram id is checked later, only if something gets posted
     store = open_store(s, args.local)
     forced = args.dry_run
     s.dry_run = forced or not is_live(store)
     bot = Bot(s.telegram_token, s.telegram_chat_id, dry_run=s.dry_run)
-    media = Media(s)
-    media.open()
+    media = Media(s)  # the media branch is only downloaded when a card is drawn or posted
     p = Pipeline(s, store, bot, media)
     p.forced_dry = forced
     return p

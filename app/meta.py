@@ -48,7 +48,10 @@ def _register_secret(value: str) -> None:
 
 def resolve_ig_user_id(settings) -> str:
     """Use the Page's linked Instagram account. If IG_USER_ID disagrees (a common setup slip), the Page wins."""
+    if getattr(settings, "_ig_checked", False):  # one Meta call per run at most, and only when needed
+        return settings.ig_user_id
     linked = linked_ig_id(settings)
+    settings._ig_checked = bool(linked)
     if linked and linked != settings.ig_user_id:
         log.warning("IG_USER_ID secret doesn't match the Instagram account linked to the Page; using the linked one (%s)", linked)
         settings.ig_user_id = linked
@@ -89,7 +92,7 @@ class Meta:
 
     # ---- Instagram
     def ig_quota_left(self) -> int:
-        d = self._req("GET", f"{self.s.ig_user_id}/content_publishing_limit", fields="quota_usage,config")
+        d = self._req("GET", f"{resolve_ig_user_id(self.s)}/content_publishing_limit", fields="quota_usage,config")
         row = (d.get("data") or [{}])[0]
         total = int((row.get("config") or {}).get("quota_total") or 25)
         return total - int(row.get("quota_usage") or 0)
@@ -106,7 +109,7 @@ class Meta:
 
     def ig_publish(self, urls: list[str], caption: str, on_container=None) -> tuple[str, str]:
         """Returns (media_id, permalink)."""
-        uid = self.s.ig_user_id
+        uid = resolve_ig_user_id(self.s)
         if len(urls) == 1:
             cid = self._req("POST", f"{uid}/media", image_url=urls[0], caption=caption)["id"]
         else:

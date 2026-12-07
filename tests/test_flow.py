@@ -249,4 +249,5 @@ def test_wrong_ig_user_id_is_corrected_from_page(settings, net):
     settings.ig_user_id = "1234"  # wrong id, e.g. a personal Instagram id
     assert resolve_ig_user_id(settings) == "17841400000000001"
     settings.ig_user_id = ""
+    settings._ig_checked = False  # normally checked once per run
     assert resolve_ig_user_id(settings) == "17841400000000001"

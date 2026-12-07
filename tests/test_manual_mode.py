@@ -26,10 +26,36 @@ def test_run_makes_exactly_one_draft(pipeline, net):
     assert len(pipeline.store.rows("Stories")) <= 2
 
 
-def test_auto_mode_drafts_on_schedule(pipeline, net):
+def _at(pipeline, hh, mm):
+    pipeline.now = pipeline.now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+
+
+def test_auto_mode_drafts_one_post_before_a_slot(pipeline, net):
+    pipeline.store.set_cfg("post_slots", "09:00,19:30")
+    _at(pipeline, 8, 0)  # an hour before the 09:00 slot
     net.telegram_updates = [owner_msg("/auto on")]
     pipeline.run()
     assert pipeline.store.cfg("auto") == "yes" and len(pipeline.store.rows("Posts")) == 1
+    pipeline.run()  # one is already waiting: no more AI spent
+    assert len(pipeline.store.rows("Posts")) == 1
+
+
+def test_auto_mode_stays_quiet_far_from_slots(pipeline, net):
+    pipeline.store.set_cfg("post_slots", "09:00,19:30")
+    pipeline.store.set_cfg("auto", "yes")
+    _at(pipeline, 13, 0)
+    pipeline.run()
+    assert pipeline.store.rows("Posts") == [] and net.count("generativelanguage") == 0
+
+
+def test_quiet_run_costs_nothing(pipeline, net):
+    """A scheduled run with nothing to do: no AI, no Meta, no image download."""
+    from app.storage import Media
+
+    pipeline.media = Media(pipeline.s, root=pipeline.media.root)
+    pipeline.run()
+    assert net.count("generativelanguage|cloudflare|graph.facebook.com") == 0
+    assert not pipeline.media.opened
 
 
 def test_post_publishes_on_the_spot(pipeline, net):

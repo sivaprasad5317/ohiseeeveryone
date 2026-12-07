@@ -81,6 +81,24 @@ def next_slot(store, now: datetime) -> datetime:
     return now + timedelta(days=1)
 
 
+def slot_label(store, now: datetime) -> str:
+    """'now (21:30 slot)' or 'Tue 09:00 IST', for messages."""
+    cur = current_slot(store, now)
+    if cur is not None:
+        return f"now ({cur:%H:%M} slot)"
+    return f"{next_slot(store, now):%a %H:%M} IST"
+
+
+def slot_soon(store, now: datetime, within_min: int = 90) -> bool:
+    """True if a posting slot is open now or starts within `within_min` minutes."""
+    return next_slot(store, now) - now <= timedelta(minutes=within_min)
+
+
+def ready_posts(store) -> int:
+    """Drafts waiting for you plus approved posts waiting for a slot."""
+    return sum(1 for p in store.rows("Posts") if p.get("state") in ("drafted", "approved"))
+
+
 def due_post(store, now: datetime) -> dict | None:
     """The approved post that should go out right now, or None."""
     if store.cfg("paused") == "yes" or not can_post_more(store, now) or current_slot(store, now) is None:

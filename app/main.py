@@ -327,16 +327,27 @@ class Pipeline:
 
     def run(self) -> None:
         handled = 0
+        def auto_due() -> bool:
+            """Auto mode keeps ONE post ready, made shortly before a slot, so AI quota isn't spent on
+            drafts that would expire unused."""
+            return (self.auto() and self.store.cfg("paused") != "yes"
+                    and scheduler.ready_posts(self.store) == 0 and scheduler.slot_soon(self.store, self.now)
+                    and scheduler.can_post_more(self.store, self.now))
+
+        want_auto = False
+
         def fetch():
-            if self.force_fetch or self.auto():
+            nonlocal want_auto  # decided after your Telegram messages are handled (e.g. /auto on, /pause)
+            want_auto = auto_due()
+            if self.force_fetch or want_auto:
                 return self.step_fetch(self.force_fetch)
-            log.info("manual mode: no news check (send /run, or /auto on)")
+            log.info("no news check this run (manual mode, or a post is already ready)")
             return []
 
         def draft():
             if self.force_fetch:  # /run: exactly one new draft
                 return self.step_draft(manual=True)
-            return self.step_draft() if self.auto() else []
+            return self.step_draft() if want_auto else []
 
         steps = (("telegram", self.step_updates), ("fetch", fetch), ("draft", draft),
                  ("expire", self.step_expire), ("post", self.step_post))

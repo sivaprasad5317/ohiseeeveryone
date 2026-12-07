@@ -34,6 +34,9 @@ def due(store) -> bool:
 def fetch_handle(settings, handle: str) -> list[dict]:
     handle = handle.lstrip("@").strip()
     fields = f"business_discovery.username({handle}){{username,media.limit(6){{id,caption,timestamp,permalink}}}}"
+    from .meta import resolve_ig_user_id
+
+    resolve_ig_user_id(settings)
     r = http.request("GET", f"https://graph.facebook.com/{settings.graph_version}/{settings.ig_user_id}",
                      params={"fields": fields, "access_token": settings.meta_token}, timeout=30, retries=1)
     data = r.json() if r.content else {}

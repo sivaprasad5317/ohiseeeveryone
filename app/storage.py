@@ -41,10 +41,16 @@ class Media:
         self.dir = self.root / ".media"
         self.sha = ""
         self.changed = False
+        self.opened = False
         self.push_enabled = os.environ.get("GITHUB_ACTIONS") == "true" or os.environ.get("OISE_PUSH_MEDIA") == "1"
 
     # ---- load the branch into .media/
+    def ensure(self) -> None:
+        if not self.opened:
+            self.open()
+
     def open(self) -> None:
+        self.opened = True
         self.dir.mkdir(exist_ok=True)
         if not self.push_enabled:
             return
@@ -70,6 +76,7 @@ class Media:
 
     def save(self, post: dict, images: list[Image.Image], bg: Image.Image | None) -> list[str]:
         """Write rendered cards (and the background for re-renders). Returns repo-relative paths."""
+        self.ensure()
         folder = self.folder(post)
         v = int(post.get("version") or 1)
         d = self.dir / folder
@@ -87,14 +94,18 @@ class Media:
         return paths
 
     def load_bg(self, post: dict) -> Image.Image | None:
+        self.ensure()
         p = self.dir / self.folder(post) / "bg.jpg"
         return Image.open(p).convert("RGB") if p.exists() else None
 
     def files(self, post: dict) -> list[Path]:
+        self.ensure()
         return [self.dir / p for p in json.loads(post.get("image_urls") or "[]")]
 
     # ---- prune + push
     def prune(self, posts: list[dict]) -> None:
+        if not self.opened:  # nothing was drawn or posted this run: leave the branch alone
+            return
         now = now_ist()
         keep = set()
         for p in posts:
@@ -133,6 +144,7 @@ class Media:
 
     # ---- URLs for Meta
     def urls(self, post: dict) -> list[str]:
+        self.ensure()
         if not self.s.github_repo or not self.sha:
             raise RuntimeError("media branch not available (GITHUB_REPOSITORY / push missing)")
         return [f"https://raw.githubusercontent.com/{self.s.github_repo}/{self.sha}/{p}"

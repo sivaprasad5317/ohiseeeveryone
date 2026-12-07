@@ -69,9 +69,9 @@ def approve(p, post: dict, quiet: bool = False) -> None:
     p.stamp(post)
     if quiet:
         return
-    when = scheduler.next_slot(p.store, p.now)
     extra = " (posting is paused: /resume)" if p.store.cfg("paused") == "yes" else ""
-    p.bot.send(f"✅ #{post['id']} approved ({post['format']}). Next free slot: {when:%a %H:%M} IST{extra}.")
+    p.bot.send(f"✅ #{post['id']} approved ({post['format']}). It posts at the next free slot: "
+               f"{scheduler.slot_label(p.store, p.now)}{extra}. Want it now? /post {post['id']}")
 
 
 def story_from_link(url: str) -> dict:
@@ -256,11 +256,11 @@ def c_queue(p, a, r):
 def c_next(p, a, r):
     approved = sorted((x for x in p.store.rows("Posts") if x.get("state") == "approved"),
                       key=lambda x: str(x.get("approved_at")))
-    when = scheduler.next_slot(p.store, p.now)
+    when = scheduler.slot_label(p.store, p.now)
     if not approved:
-        p.bot.send(f"Nothing approved. Next slot: {when:%a %H:%M} IST.")
+        p.bot.send(f"Nothing approved. Next slot: {when}.")
     else:
-        p.bot.send(f"⏭ Next: #{approved[0]['id']} {approved[0]['title']} at ~{when:%a %H:%M} IST.")
+        p.bot.send(f"⏭ Next: #{approved[0]['id']} {approved[0]['title']} at ~{when}.")
 
 
 def c_post(p, a, r):
@@ -481,7 +481,8 @@ def c_auto(p, a, r):
     if a and a[0].lower() in ("on", "off"):
         p.store.set_cfg("auto", "yes" if a[0].lower() == "on" else "no")
     on = p.store.cfg("auto") == "yes"
-    p.bot.send("🤖 Auto is ON: every 15 min the bot checks the news and keeps up to 3 drafts ready. /auto off to stop."
+    p.bot.send("🤖 Auto is ON: about an hour before each slot the bot drafts ONE story for you to approve. "
+               "Nothing posts without your OK. /auto off to stop."
                if on else "✋ Manual: the bot only finds news when you send /run (or paste a link / use /topic). "
                           "/auto on to let it run by itself.")
 
@@ -528,9 +529,9 @@ def c_status(p, a, r):
         f"{'🧪 dry run' if p.s.dry_run else '🔴 LIVE'} · "
         f"{'⚡ instant control' if p.store.cfg('bridge_url') else '⏱ checks every 15 min'} · "
         f"{'🤖 auto' if p.store.cfg('auto') == 'yes' else '✋ manual (/run)'}\n"
-        f"Drafts waiting: {count('drafted')}/3 · Approved: {count('approved')}\n"
+        f"Drafts waiting: {count('drafted')} · Approved (waiting for a slot): {count('approved')}\n"
         f"Posted last 24h: {scheduler.posted_last_24h(posts, p.now)}/{scheduler.daily_limit(p.store)}\n"
-        f"Next slot: {scheduler.next_slot(p.store, p.now):%a %H:%M} IST\n"
+        f"Next slot: {scheduler.slot_label(p.store, p.now)}\n"
         f"Slots: {p.store.cfg('post_slots')}\nDefault format: {p.store.cfg('default_format')}\n"
         f"Free-tier usage today:\n{p.usage.summary()}")
 
