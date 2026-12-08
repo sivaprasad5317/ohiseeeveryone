@@ -39,6 +39,7 @@ class Pipeline:
         self.report_run = False
         self.force_fetch = False
         self.stats: dict = {}
+        self.preview_note = ""  # shown at the top of the next draft preview
 
     # ---------------------------------------------------------------- helpers
     def _notify_quiet(self, text: str) -> None:
@@ -138,7 +139,7 @@ class Pipeline:
             files = files[:1]
         self.bot.album(files)
         badge = "⚠️ RUMOUR" if post.get("status") == "rumour" else "✅ CONFIRMED"
-        head = (f"📝 Draft #{post['id']} · {post.get('category', '')} · {badge}\n"
+        head = (f"{self.preview_note}\n\n" if self.preview_note else "") + (f"📝 Draft #{post['id']} · {post.get('category', '')} · {badge}\n"
                 f"Format: {post['format']} · Template: {post['template']} · Theme: {post['theme']}\n")
         if note:
             head += note + "\n"
@@ -339,15 +340,26 @@ class Pipeline:
     def auto_draft(self, key: str) -> list[dict]:
         tries_key, _, n = self.store.cfg("auto_try").partition("#")
         tries = int(n) + 1 if tries_key == key and n.isdigit() else 1
-        made = self.step_draft(manual=True)
+        self.preview_note = (f"🕘 {key[-5:]} NEWS CHECK: tap ✅ Approve or 🚀 Post now to post this. "
+                             f"Ignore it and it's skipped at the next check ({scheduler.next_auto_check(self.store, self.now)}).")
+        made: list[dict] = []
+        try:
+            made = self.step_draft(manual=True)
+        except LimitReached:
+            raise
+        except Exception as e:  # Gemini down etc.: tell, and try again next run (max 3 tries per check)
+            self.report_error("news check", e)
+        finally:
+            self.preview_note = ""
         if made or tries >= 3:  # don't keep spending quota on a check that keeps failing
             self.store.set_cfg("auto_done", key)
         self.store.set_cfg("auto_try", f"{key}#{tries}")
         if made:
-            pid = made[0]["id"]
-            self.store.set_cfg("auto_pending", pid)
-            self.bot.send(f"🕘 {key[-5:]} news check: tap ✅ Approve on #{pid} and it posts within a minute. "
-                          f"Ignore it and it's skipped at the next check ({scheduler.next_auto_check(self.store, self.now)}).")
+            self.store.set_cfg("auto_pending", made[0]["id"])
+        elif tries < 3:
+            self.bot.send(f"🕘 {key[-5:]} news check couldn't make a draft yet. I'll try again in 15 minutes.")
+        else:
+            self.bot.send(f"🕘 {key[-5:]} news check gave up after 3 tries. Send /run to try by hand.")
         return made
 
     def run(self) -> None:
@@ -366,10 +378,10 @@ class Pipeline:
             return []
 
         def draft():
+            if auto_key:  # a news check is due (also when you sent /run at that moment: one draft, not two)
+                return self.auto_draft(auto_key)
             if self.force_fetch:  # /run: exactly one new draft
                 return self.step_draft(manual=True)
-            if auto_key:
-                return self.auto_draft(auto_key)
             return []
 
         steps = (("telegram", self.step_updates), ("fetch", fetch), ("draft", draft),

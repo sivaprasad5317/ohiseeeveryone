@@ -4,6 +4,8 @@
 // 2. We keep it in KV (only from the owner's chat) and react instantly (👀 / "On it…").
 // 3. We start the GitHub workflow right away, so you don't wait for the 15-min timer.
 // 4. The workflow pulls the saved updates from /pull and acks them on /ack.
+// 5. A Cloudflare timer (cron) starts the bot every 15 minutes, because GitHub's own timer often runs
+//    hours late. That's what makes the automatic news checks and posting slots happen on time.
 //
 // Deployed and configured automatically by .github/workflows/telegram-setup.yml.
 
@@ -22,7 +24,7 @@ async function tg(env, method, body) {
   });
 }
 
-async function startRun(env) {
+async function startRun(env, source = "telegram") {
   const r = await fetch(`https://api.github.com/repos/${env.GH_REPO}/actions/workflows/run.yml/dispatches`, {
     method: "POST",
     headers: {
@@ -32,7 +34,7 @@ async function startRun(env) {
       "user-agent": "oise-telegram-bridge",
       "content-type": "application/json",
     },
-    body: JSON.stringify({ ref: env.GH_BRANCH || "main", inputs: { command: "run", dry_run: "false", source: "telegram" } }),
+    body: JSON.stringify({ ref: env.GH_BRANCH || "main", inputs: { command: "run", dry_run: "false", source } }),
   });
   if (r.status !== 204) {
     const t = (await r.text()).slice(0, 200);
@@ -102,5 +104,10 @@ export default {
     }
 
     return new Response("Oh I See Everyone bridge is running ✅");
+  },
+
+  // Cloudflare cron trigger (free plan): reliable 15-minute timer for slots and automatic news checks.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(startRun(env, "timer"));
   },
 };

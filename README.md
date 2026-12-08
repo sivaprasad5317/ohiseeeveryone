@@ -65,6 +65,9 @@ always forces dry run for that run.
   sends you the draft. Tap ✅ Approve and it posts within a minute (if you approve within 3 hours of the check;
   later than that, it waits for the next slot). Ignore it and it's skipped at the next check. Approved posts are
   never skipped. A check missed by more than 2 hours (e.g. GitHub was late) is not done late.
+- **On-time checks:** GitHub's own 15-minute timer often runs hours late, so the Cloudflare relay (SETUP.md step 9)
+  also starts the bot every 15 minutes from 06:30 to 00:15 IST. Re-run **telegram-setup → connect** once after
+  updating to turn this timer on (Cloudflare free plan, no card).
 - **Background cost:** with auto off, the 15-minute checks use no AI and no Meta calls unless an approved
   post is due. With `/auto on`, AI is used only at the check times: one draft per check.
 

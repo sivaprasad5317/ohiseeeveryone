@@ -25,6 +25,9 @@ KV_TITLE = "oise-telegram-updates"
 CF = "https://api.cloudflare.com/client/v4"
 
 
+TIMER_CRONS = ["*/15 1-18 * * *"]  # UTC: 06:30 to 00:15 IST
+
+
 def die(msg: str) -> None:
     print(f"❌ {msg}")
     tell(f"❌ Telegram bridge setup failed: {msg}")
@@ -104,6 +107,13 @@ def connect() -> None:
             "worker.js": ("worker.js", code, "application/javascript+module"),
         })
         print("✅ Worker uploaded")
+        # 3b. Reliable timer: every 15 min from 06:30 to 00:15 IST (GitHub's own schedule often runs hours late)
+        try:
+            cf("PUT", f"/accounts/{acct}/workers/scripts/{WORKER}/schedules", cf_token,
+               json=[{"cron": c} for c in TIMER_CRONS])
+            print("✅ 15-minute timer set on Cloudflare")
+        except RuntimeError as e:
+            print(f"⚠️ Couldn't set the Cloudflare timer ({e}); the GitHub schedule is used instead")
 
         # 4. workers.dev address
         try:

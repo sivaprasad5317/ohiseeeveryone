@@ -49,7 +49,8 @@ def test_auto_check_at_set_times_then_approve_posts_right_away(pipeline, net):
     _auto(pipeline, net, 9, 5)                        # 09:00 check: one draft, asks for approval
     posts = pipeline.store.rows("Posts")
     assert len(posts) == 1 and posts[0]["state"] == "drafted"
-    assert any("news check" in t for t in tg_texts(net))
+    preview = [t for t in tg_texts(net) if "Draft #" in t][-1]
+    assert "NEWS CHECK" in preview and "✅ Approve" in preview  # the ask is ON the draft, with its buttons
     _auto(pipeline, net, 9, 20)                       # same check again: no second draft
     assert len(pipeline.store.rows("Posts")) == 1
     pid = posts[0]["id"]
@@ -214,3 +215,42 @@ def test_retry_posts_only_facebook(pipeline, net):
     net.telegram_updates = [owner_msg(f"/post {post['id']}")]
     pipeline.step_updates()
     assert post["fb_url"] and net.count(r"/media_publish$") == 1
+
+
+def test_run_during_a_check_makes_one_draft(pipeline, net):
+    pipeline.store.set_cfg("auto", "yes")
+    _auto(pipeline, net, 13, 10, ["/run"])
+    assert len(pipeline.store.rows("Posts")) == 1
+    assert str(pipeline.store.cfg("auto_pending")) == str(pipeline.store.rows("Posts")[0]["id"])
+    _auto(pipeline, net, 13, 25)
+    assert len(pipeline.store.rows("Posts")) == 1
+
+
+def test_slow_gemini_switches_model(pipeline, net):
+    import requests
+
+    real = net.__call__
+
+    def route(method, url, **kw):
+        if "gemini-flash-latest:generateContent" in url:
+            net.calls.append((method, url, kw))
+            raise requests.ReadTimeout("read timed out")
+        return real(method, url, **kw)
+
+    from app import http
+    http.TRANSPORT = route
+    pipeline.step_fetch()
+    assert pipeline.step_draft()
+    assert net.count(r"gemini-3\.5-flash:generateContent") >= 1
+    assert pipeline.store.cfg("gemini_good_model").startswith("gemini-3.5-flash@")
+
+
+def test_failed_check_retries_next_run(pipeline, net):
+    pipeline.store.set_cfg("auto", "yes")
+    net.gemini_busy = {"gemini-flash-latest", "gemini-3.5-flash"}
+    _auto(pipeline, net, 16, 5)
+    assert pipeline.store.rows("Posts") == [] and pipeline.store.cfg("auto_done") == ""
+    assert any("try again in 15 minutes" in t for t in tg_texts(net))
+    net.gemini_busy = set()
+    _auto(pipeline, net, 16, 20)
+    assert len(pipeline.store.rows("Posts")) == 1 and pipeline.store.cfg("auto_done").endswith("16:00")

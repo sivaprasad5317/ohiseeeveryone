@@ -7,7 +7,10 @@ import re
 
 from pydantic import ValidationError
 
+import requests
+
 from . import http, safety
+from .config import now_ist
 from .models import Draft
 
 log = logging.getLogger("gemini")
@@ -77,6 +80,10 @@ class Gemini:
         else:
             self._model = pick_model(names)
             log.info("GEMINI_MODEL not set, using %s", self._model)
+        good, _, day = self.usage.store.cfg("gemini_good_model").partition("@")
+        if good and day == f"{now_ist():%Y-%m-%d}" and good != self._model and good in names:  # the main one was busy last time
+            log.info("starting with %s (worked last time)", good)
+            self._model = good
         return self._model
 
     # ---- raw call
@@ -91,18 +98,24 @@ class Gemini:
         while True:
             model = self.model()
             tried.append(model)
-            r = http.request("POST", f"{BASE}/models/{model}:generateContent", json=body,
-                             headers={"x-goog-api-key": self.s.gemini_api_key}, timeout=90)
+            try:
+                r = http.request("POST", f"{BASE}/models/{model}:generateContent", json=body,
+                                 headers={"x-goog-api-key": self.s.gemini_api_key}, timeout=60, retries=1, backoff=3)
+                busy = f"HTTP {r.status_code}" if r.status_code in (500, 502, 503, 504) else ""
+            except requests.RequestException as e:  # too slow / connection dropped: Google is struggling
+                r, busy = None, type(e).__name__
             self.usage.add("gemini")
-            if r.status_code not in (500, 502, 503, 504):
+            if not busy:
                 break
-            # Google's busy ("high demand"): try another free Flash model before giving up
+            # Google's busy ("high demand") or too slow: try another free Flash model before giving up
             nxt = next((m for m in backup_models(self._names, model) if m not in tried), None)
             if not nxt or len(tried) >= 3 or self.usage.left("gemini") < 5:
-                raise GeminiError(f"Gemini is overloaded right now (HTTP {r.status_code}, tried "
-                                  f"{', '.join(tried)}). Try /run again in a few minutes.")
-            log.warning("Gemini %s busy (HTTP %s), switching to %s", model, r.status_code, nxt)
+                raise GeminiError(f"Gemini is overloaded right now ({busy}, tried {', '.join(tried)}). "
+                                  "Try /run again in a few minutes.")
+            log.warning("Gemini %s busy (%s), switching to %s", model, busy, nxt)
             self._model = nxt
+        if model != tried[0] or len(tried) > 1:  # main one was busy: start with this one for the rest of today
+            self.usage.store.set_cfg("gemini_good_model", f"{model}@{now_ist():%Y-%m-%d}")
         if r.status_code == 429:
             raise GeminiError("Gemini free quota hit (429). Will retry next run.")
         if r.status_code >= 400:

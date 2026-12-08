@@ -43,3 +43,11 @@ assert.deepEqual(pulled.updates.map((u) => u.update_id), [3, 4]);
 await worker.fetch(new Request("https://w/ack", { method: "POST", headers: { "x-bridge-key": key }, body: JSON.stringify({ ids: [3, 4] }) }), env, ctx);
 assert.equal(kv.size, 0);
 console.log("worker.js: all checks passed");
+
+// cron timer starts a run with source "timer"
+calls.length = 0;
+const w2 = [];
+await worker.scheduled({ cron: "*/15 1-18 * * *" }, env, { waitUntil: (p) => w2.push(p) });
+await Promise.all(w2);
+assert.equal(calls[0][1].inputs.source, "timer");
+console.log("worker.js: timer ok");
