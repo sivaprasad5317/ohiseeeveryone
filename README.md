@@ -81,7 +81,7 @@ always forces dry run for that run.
 | `/queue` · `/next` | What's waiting / what posts next |
 | `/post 12` · `/post 12 later` | Post #12 right now / approve it for the next slot |
 | `/skip 12` | Drop it |
-| `/format 12 single` | single or carousel |
+| `/format 12 single` · `/format default single` | One draft, or all new drafts: single or carousel |
 | `/theme 12 neon` | maroon_gold, teal_navy, neon, festive (re-renders) |
 | `/template 12 event` | boxoffice, announcement, headline, event (re-renders) |
 | `/edit 12 title Big Win` | Fields: kicker, title, stat_value, stat_label, ribbon_text, headline, ig, fb |

@@ -23,7 +23,7 @@ HELP = """📖 Commands
 • /find: top 5 fresh stories
 • /next · /queue
 • /post <id>: post it NOW · /post <id> later: next slot · /skip <id>
-• /format <id> single|carousel
+• /format <id> single|carousel · /format default single (all new drafts)
 • /theme <id> maroon_gold|teal_navy|neon|festive
 • /template <id> boxoffice|announcement|headline|event
 • /edit <id> <field> <text>  (kicker, title, stat_value, stat_label, ribbon_text, headline, ig, fb)
@@ -296,8 +296,12 @@ def c_skip(p, a, r):
 
 
 def c_format(p, a, r):
+    if len(a) >= 2 and a[0].lower() == "default" and a[1] in ("single", "carousel"):
+        p.store.set_cfg("default_format", a[1])
+        p.bot.send(f"👍 New drafts will be {a[1]} from now on. Change one draft: /format <id> single|carousel")
+        return
     if len(a) < 2 or a[1] not in ("single", "carousel"):
-        p.bot.send("Usage: /format <id> single|carousel")
+        p.bot.send("Usage: /format <id> single|carousel · /format default single|carousel")
         return
     if (post := _post(p, a[0])) and _editable(p, post):
         post["format"] = a[1]

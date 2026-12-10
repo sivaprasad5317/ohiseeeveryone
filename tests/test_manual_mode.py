@@ -254,3 +254,10 @@ def test_failed_check_retries_next_run(pipeline, net):
     net.gemini_busy = set()
     _auto(pipeline, net, 16, 20)
     assert len(pipeline.store.rows("Posts")) == 1 and pipeline.store.cfg("auto_done").endswith("16:00")
+
+
+def test_default_format_single(pipeline, net):
+    net.telegram_updates = [owner_msg("/format default single")]
+    pipeline.step_updates()
+    pipeline.step_fetch()
+    assert pipeline.step_draft()[0]["format"] == "single"
