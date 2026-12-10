@@ -91,7 +91,8 @@ class FakeNet:
         self._ids = 1000
         self.bridge_queue: list[dict] = []   # updates waiting in the bridge Worker
         self.bridge_acked: list[int] = []
-        self.gemini_busy: set[str] = set()   # model names that answer 503 "high demand"
+        self.gemini_busy: set[str] = set()
+        self.tg_file = b""                    # bytes Telegram returns for a file download   # model names that answer 503 "high demand"
 
     def _id(self):
         self._ids += 1
@@ -137,8 +138,12 @@ class FakeNet:
                 self._img = png_b64()
             return FakeResponse(200, {"result": {"image": self._img}, "success": True})
         # ---- Telegram
+        if "api.telegram.org/file/bot" in url:
+            return FakeResponse(200, content=self.tg_file)
         if "api.telegram.org" in url:
             m = url.rsplit("/", 1)[-1]
+            if m == "getFile":
+                return FakeResponse(200, {"ok": True, "result": {"file_path": "media/file_1"}})
             if m == "getUpdates":
                 ups, self.telegram_updates = self.telegram_updates, []
                 return FakeResponse(200, {"ok": True, "result": ups})
@@ -171,6 +176,10 @@ class FakeNet:
                 if "fb" in self.meta_fail:
                     return FakeResponse(400, {"error": {"message": "FB says no", "code": 200}})
                 return FakeResponse(200, {"id": "p" + self._id(), "post_id": "page_" + self._id()})
+            if path.endswith("/videos") and method == "POST":
+                if "fb" in self.meta_fail:
+                    return FakeResponse(400, {"error": {"message": "FB says no", "code": 200}})
+                return FakeResponse(200, {"id": "v" + self._id()})
             if path.endswith("/feed"):
                 if "fb" in self.meta_fail:
                     return FakeResponse(400, {"error": {"message": "FB says no", "code": 200}})

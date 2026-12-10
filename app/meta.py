@@ -99,11 +99,12 @@ class Meta:
 
     def _wait_finished(self, container_id: str, tries: int = 24) -> None:
         for _ in range(tries):
-            st = self._req("GET", container_id, fields="status_code,status").get("status_code")
+            d = self._req("GET", container_id, fields="status_code,status")
+            st = d.get("status_code")
             if st == "FINISHED":
                 return
             if st in ("ERROR", "EXPIRED"):
-                raise MetaError(f"Instagram container {st}")
+                raise MetaError(f"Instagram container {st}: {str(d.get('status', ''))[:200]}")
             time.sleep(self.poll_wait)
         raise MetaError("Instagram container not ready in time")
 
@@ -127,6 +128,16 @@ class Meta:
         link = self._req("GET", media_id, fields="permalink").get("permalink", "")
         return media_id, link
 
+    def ig_publish_reel(self, video_url: str, caption: str) -> tuple[str, str]:
+        """Post a video as a Reel (also shown in the feed). Instagram processes it first: up to ~10 min."""
+        uid = resolve_ig_user_id(self.s)
+        cid = self._req("POST", f"{uid}/media", media_type="REELS", video_url=video_url, caption=caption,
+                        share_to_feed="true")["id"]
+        self._wait_finished(cid, tries=120)
+        media_id = self._req("POST", f"{uid}/media_publish", creation_id=cid)["id"]
+        link = self._req("GET", media_id, fields="permalink").get("permalink", "")
+        return media_id, link
+
     # ---- Facebook
     def fb_publish(self, urls: list[str], caption: str) -> tuple[str, str]:
         """Returns (post_id, url)."""
@@ -145,6 +156,12 @@ class Meta:
                 params[f"attached_media[{i}]"] = f'{{"media_fbid":"{m["media_fbid"]}"}}'
             post_id = self._req("POST", f"{pid}/feed", _token=tok, **params)["id"]
         return post_id, f"https://www.facebook.com/{post_id}"
+
+    def fb_publish_video(self, video_url: str, caption: str) -> tuple[str, str]:
+        """Post a video to the Page (Facebook fetches it from the URL)."""
+        pid = self.s.page_id
+        vid = self._req("POST", f"{pid}/videos", _token=self.page_token(), file_url=video_url, description=caption)["id"]
+        return vid, f"https://www.facebook.com/{pid}/videos/{vid}"
 
     def fb_delete(self, post_id: str) -> None:
         self._req("DELETE", post_id, _token=self.page_token())

@@ -1,0 +1,121 @@
+"""Your own photo/video from Telegram → captions by Gemini → posted (photo) or Reel (video)."""
+import io
+import json
+
+from PIL import Image
+
+from app.own_media import fit_for_instagram
+from fakes import good_draft
+from test_flow import _UPD, owner_btn, owner_msg, tg_texts
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def rumour_drafts(net):
+    """Your own words aren't an outlet, so drafts are hedged as RUMOUR (same rule as /topic)."""
+    d = good_draft(status="rumour", template="announcement", stat_value=None, stat_label=None,
+                   instagram_caption="Raaka team reportedly launched the trailer today! 🎬\nSource: our page\n"
+                                     + " ".join(f"#tag{i}" for i in range(16)),
+                   facebook_caption="The Raaka trailer was reportedly launched today.\nSource: our page\n#Raaka")
+    net.gemini_queue = [d] * 6
+
+
+def jpeg(w, h):
+    buf = io.BytesIO()
+    Image.new("RGB", (w, h), (200, 30, 30)).save(buf, "JPEG")
+    return buf.getvalue()
+
+
+def photo_msg(caption="Raaka trailer launch in Mumbai today", w=1080, h=1350, group=None):
+    m = {"chat": {"id": 42}, "from": {"id": 42}, "caption": caption,
+         "photo": [{"file_id": "small", "file_size": 1000}, {"file_id": "BIG", "file_size": 200_000, "width": w, "height": h}]}
+    if group:
+        m["media_group_id"] = group
+    return {"update_id": next(_UPD), "message": m}
+
+
+def video_msg(caption="Behind the scenes from the Raaka shoot", size=5_000_000):
+    return {"update_id": next(_UPD), "message": {"chat": {"id": 42}, "from": {"id": 42}, "caption": caption,
+                                           "video": {"file_id": "VID", "file_size": size, "duration": 20,
+                                                     "mime_type": "video/mp4"}}}
+
+
+def test_photo_becomes_single_post(pipeline, net):
+    pipeline.s.dry_run = False
+    net.tg_file = jpeg(1080, 1350)
+    net.telegram_updates = [photo_msg()]
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    assert post["template"] == "own" and post["format"] == "single" and post["media_kind"] == "photo"
+    assert net.count("api.cloudflare.com") == 0          # no AI image for your own photo
+    assert json.loads(post["image_urls"])[0].endswith("/own.jpg")
+    assert any("your photo" in t and "Draft #" in t for t in tg_texts(net))
+    net.telegram_updates = [owner_btn(f"pn:{post['id']}")]
+    pipeline.step_updates()
+    assert post["state"] == "posted" and post["ig_url"] and post["fb_url"]
+    assert net.count(r"/photos$") == 1                   # Facebook single photo
+
+
+def test_video_becomes_reel(pipeline, net):
+    pipeline.s.dry_run = False
+    net.tg_file = b"\x00\x00\x00 ftypmp42 fake video"
+    net.telegram_updates = [video_msg()]
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    assert post["format"] == "reel" and post["media_kind"] == "video"
+    assert net.count("/sendVideo") == 1                  # preview re-sends your video by id (no upload)
+    net.telegram_updates = [owner_msg(f"/post {post['id']}")]
+    pipeline.step_updates()
+    assert post["state"] == "posted" and post["ig_url"] and post["fb_url"]
+    reel = [kw for m, u, kw in net.calls if u.endswith("/media") and (kw.get("data") or {}).get("media_type") == "REELS"]
+    assert reel and reel[0]["data"]["video_url"].endswith("/own.mp4")
+    assert net.count(r"/videos$") == 1
+
+
+def test_photo_without_caption_asks_for_one(pipeline, net):
+    net.telegram_updates = [photo_msg(caption="")]
+    pipeline.step_updates()
+    assert pipeline.store.rows("Posts") == [] and any("caption" in t for t in tg_texts(net))
+
+
+def test_album_extras_are_ignored_quietly(pipeline, net):
+    net.telegram_updates = [photo_msg(caption="", group="g1")]
+    pipeline.step_updates()
+    assert pipeline.store.rows("Posts") == [] and not tg_texts(net)
+
+
+def test_too_big_video_is_refused(pipeline, net):
+    net.telegram_updates = [video_msg(size=60_000_000)]
+    pipeline.step_updates()
+    assert pipeline.store.rows("Posts") == [] and any("20 MB" in t for t in tg_texts(net))
+
+
+def test_card_buttons_dont_apply(pipeline, net):
+    net.tg_file = jpeg(800, 800)
+    net.telegram_updates = [photo_msg()]
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    net.telegram_updates = [owner_msg(f"/theme {post['id']} neon"), owner_btn(f"ni:{post['id']}")]
+    pipeline.step_updates()
+    assert post["theme"] == "" and net.count("api.cloudflare.com") == 0
+    assert sum("don't apply" in t for t in tg_texts(net)) == 2
+
+
+def test_edit_caption_and_dry_run(pipeline, net):
+    pipeline.s.dry_run = True
+    net.tg_file = jpeg(800, 800)
+    net.telegram_updates = [photo_msg()]
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    net.telegram_updates = [owner_msg(f"/edit {post['id']} ig New caption here"), owner_msg(f"/post {post['id']}")]
+    pipeline.step_updates()
+    assert post["ig_caption"] == "New caption here" and net.count("graph.facebook.com") == 0
+
+
+def test_fit_for_instagram():
+    tall = Image.open(io.BytesIO(fit_for_instagram(jpeg(1000, 2000))))
+    assert abs(tall.width / tall.height - 0.8) < 0.01 and tall.height == 2000
+    wide = Image.open(io.BytesIO(fit_for_instagram(jpeg(2000, 500))))
+    assert wide.width == 1440 and abs(wide.width / wide.height - 1.91) < 0.01
+    ok = Image.open(io.BytesIO(fit_for_instagram(jpeg(1080, 1080))))
+    assert ok.size == (1080, 1080)

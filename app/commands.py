@@ -28,6 +28,8 @@ HELP = """📖 Commands
 • /template <id> boxoffice|announcement|headline|event
 • /edit <id> <field> <text>  (kicker, title, stat_value, stat_label, ribbon_text, headline, ig, fb)
 • /delete <id>
+• Send your own photo or video with a caption (link and/or words): captions are written, photo posts as is,
+  video posts as a Reel. Only media you own or may use. Max 20 MB.
 • /watch @handle · /unwatch @handle · /watchlist
 • /feeds · /feedadd <url> · /feedremove <url or number>
 • /limit [N] · /slots HH:MM,HH:MM
@@ -41,7 +43,13 @@ def handle(p, update: dict) -> None:
         p.bot.answer(cq["id"], "Got it")
         on_button(p, cq.get("data", ""), (cq.get("message") or {}).get("message_id"))
         return
-    text = ((update.get("message") or {}).get("text") or "").strip()
+    msg = update.get("message") or {}
+    from .own_media import handle_upload, media_in
+
+    if media_in(msg):  # your own photo/video with a caption
+        handle_upload(p, msg)
+        return
+    text = (msg.get("text") or "").strip()
     if text:
         on_text(p, text)
 
@@ -52,6 +60,15 @@ def _post(p, pid: str) -> dict | None:
     if not post:
         p.bot.send(f"❓ No post #{pid}.")
     return post
+
+
+def _own(p, post: dict) -> bool:
+    """True (and tells you) if this is your own photo/video, where card looks don't apply."""
+    if post.get("template") == "own":
+        p.bot.send(f"ℹ️ #{post['id']} uses your own {post.get('media_kind') or 'media'}, so themes, templates, "
+                   "formats and AI images don't apply. You can use ✍️ New text or /edit with ig / fb.")
+        return True
+    return False
 
 
 def _editable(p, post: dict) -> bool:
@@ -141,6 +158,8 @@ def on_button(p, data: str, message_id: int | None) -> None:
         approve(p, post)
     elif kind == "pn":
         post_now(p, post)
+    elif kind in ("f1", "fc", "ni", "th", "tp", "st", "sp") and _own(p, post):
+        pass
     elif kind in ("f1", "fc"):
         if _editable(p, post):
             post["format"] = "single" if kind == "f1" else "carousel"
@@ -171,6 +190,8 @@ def on_button(p, data: str, message_id: int | None) -> None:
 
 
 def set_look(p, post: dict, theme: str = "", template: str = "") -> None:
+    if _own(p, post):
+        return
     if not _editable(p, post):
         return
     if theme and theme not in THEMES:
@@ -303,7 +324,7 @@ def c_format(p, a, r):
     if len(a) < 2 or a[1] not in ("single", "carousel"):
         p.bot.send("Usage: /format <id> single|carousel · /format default single|carousel")
         return
-    if (post := _post(p, a[0])) and _editable(p, post):
+    if (post := _post(p, a[0])) and not _own(p, post) and _editable(p, post):
         post["format"] = a[1]
         p.stamp(post)
         p.bot.send(f"👍 #{post['id']} → {a[1]}")
@@ -338,6 +359,8 @@ def c_edit(p, a, rest):
         post["ig_caption" if field == "ig" else "fb_caption"] = value
         p.stamp(post)
         p.send_preview(post)
+        return
+    if _own(p, post):
         return
     post[field] = value
     if field == "stat_value" and value and post["template"] != "boxoffice":

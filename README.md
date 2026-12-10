@@ -76,6 +76,7 @@ always forces dry run for that run.
 | Send this | What happens |
 |---|---|
 | a link | Drafts that story now (top priority) |
+| a photo or video **with a caption** (link and/or words) | Your own media: captions are written for it; photo posts as a single image, video as a Reel. Only media you own or may use, max 20 MB |
 | `/topic Two stars spotted at a studio` | Drafts from your text (marked RUMOUR unless an outlet confirms it) |
 | `/find` | Top 5 fresh stories with "Draft" buttons |
 | `/queue` · `/next` | What's waiting / what posts next |

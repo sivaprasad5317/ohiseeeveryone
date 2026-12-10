@@ -103,6 +103,40 @@ class Pipeline:
         self.send_preview(post, note)
         return post
 
+    def draft_own(self, item: dict, kind: str, data: bytes, file_id: str) -> dict | None:
+        """Your own photo/video + your words → a draft (captions by Gemini, no AI image)."""
+        ranker.merge_items(self.store, [item], self.now)
+        story = ranker.find_similar(self.store.rows("Stories"), item["title"]) or {
+            "id": f"own{self.now:%m%d%H%M%S}", "title": item["title"], "status": "rumour", "summary": item["summary"]}
+        story["source_type"] = "me"
+        text = f"{story.get('title', '')} {story.get('summary', '')}"
+        outlets = [o for o in str(story.get("outlets", "")).split(" | ") if o] + [story.get("url", "")]
+        ok, why = check_story(text, outlets, story.get("status", "rumour"))
+        if not ok:
+            self.bot.send(f"🚫 Not drafting this one: {why}.")
+            return None
+        d = self.gemini.draft(story, extra=(
+            f"This post uses the owner's own {kind}, not an AI card. Only the captions matter: write them from "
+            "the story text. Do not describe what the photo/video shows beyond what the text says."))
+        pid = self.store.next_post_id()
+        post = {
+            "id": pid, "story_id": story["id"], "format": "single" if kind == "photo" else "reel",
+            "template": "own", "theme": "", "kicker": "", "title": d.title, "stat_value": "", "stat_label": "",
+            "ribbon_text": "", "headline": "", "slides": "[]", "ig_caption": d.instagram_caption,
+            "fb_caption": d.facebook_caption, "image_urls": "[]", "state": "drafted", "ig_url": "", "fb_url": "",
+            "error": "", "created_at": self.now.isoformat(timespec="minutes"), "approved_at": "", "posted_at": "",
+            "status": d.status, "image_prompt": "", "seed": 0, "version": 1, "ig_media_id": "", "fb_post_id": "",
+            "category": d.category, "outlet": d.source_outlet or story.get("source", ""), "rumour_word": "",
+            "media_kind": kind, "tg_file_id": file_id,
+        }
+        post["image_urls"] = json.dumps(self.media.save_own(post, data, "jpg" if kind == "photo" else "mp4"))
+        self.store.rows("Posts").append(post)
+        story["used"] = str(pid)
+        self.store.touch("Stories")
+        self.stamp(post)
+        self.send_preview(post)
+        return post
+
     def spec(self, post: dict) -> CardSpec:
         return CardSpec(template=post["template"], theme=post["theme"], kicker=post.get("kicker", ""),
                         title=post.get("title", ""), stat_value=post.get("stat_value", ""),
@@ -114,6 +148,8 @@ class Pipeline:
     def render(self, post: dict, new_background: bool = False) -> str:
         """(Re)render all cards. Returns a note for the preview (e.g. placeholder warning)."""
         note = ""
+        if post.get("template") == "own":  # your own photo/video: nothing to draw
+            return note
         bg = None if new_background else self.media.load_bg(post)
         if bg is None:
             story = self.store.story(post["story_id"]) or {}
@@ -134,6 +170,8 @@ class Pipeline:
         return note
 
     def send_preview(self, post: dict, note: str = "") -> None:
+        if post.get("template") == "own":
+            return self.send_own_preview(post)
         files = self.media.files(post)
         if post.get("format") == "single":
             files = files[:1]
@@ -152,6 +190,21 @@ class Pipeline:
             [("🚀 Post now", f"pn:{pid}"), ("✅ Approve (slot)", f"ap:{pid}")],
             [("🖼 Single", f"f1:{pid}"), ("🎠 Carousel", f"fc:{pid}")],
             [("🎨 New image", f"ni:{pid}"), ("🎭 Change theme", f"th:{pid}"), ("🧩 Change template", f"tp:{pid}")],
+            [("✍️ New text", f"nt:{pid}"), ("⏭ Skip", f"sk:{pid}")],
+        ])
+
+    def send_own_preview(self, post: dict) -> None:
+        if post.get("media_kind") == "video":
+            self.bot.video(post["tg_file_id"])
+        else:
+            self.bot.album(self.media.files(post)[:1])
+        badge = "⚠️ RUMOUR" if post.get("status") == "rumour" else "✅ CONFIRMED"
+        what = "🎬 your video → Reel" if post.get("media_kind") == "video" else "🖼 your photo"
+        text = (f"{self.preview_note + chr(10) * 2 if self.preview_note else ''}📝 Draft #{post['id']} · {what} · {badge}\n"
+                f"\n📸 INSTAGRAM\n{post['ig_caption']}\n\n📘 FACEBOOK\n{post['fb_caption']}")
+        pid = post["id"]
+        self.bot.send(text[:4000], buttons=[
+            [("🚀 Post now", f"pn:{pid}"), ("✅ Approve (slot)", f"ap:{pid}")],
             [("✍️ New text", f"nt:{pid}"), ("⏭ Skip", f"sk:{pid}")],
         ])
 
@@ -187,7 +240,8 @@ class Pipeline:
         self.store.flush("Posts")
         self.media.sync(f"post {post['id']}")
         urls = self.media.urls(post)
-        if post.get("format") == "single":
+        reel = post.get("format") == "reel"
+        if post.get("format") in ("single", "reel"):
             urls = urls[:1]
         bad = self.media.check_urls(urls)
         if bad:
@@ -201,7 +255,8 @@ class Pipeline:
             try:
                 if self.meta.ig_quota_left() <= 0:
                     raise MetaError("Instagram 24h publishing quota used up")
-                media_id, link = self.meta.ig_publish(urls, post["ig_caption"])
+                media_id, link = (self.meta.ig_publish_reel(urls[0], post["ig_caption"]) if reel
+                                  else self.meta.ig_publish(urls, post["ig_caption"]))
                 post["ig_media_id"], post["ig_url"] = media_id, link or "posted"
                 self.stamp(post)
                 self.store.flush("Posts")  # record at once so we never double-post
@@ -209,7 +264,8 @@ class Pipeline:
                 errors.append(f"Instagram: {e}")
         if not post.get("fb_url"):
             try:
-                fb_id, link = self.meta.fb_publish(urls, post["fb_caption"])
+                fb_id, link = (self.meta.fb_publish_video(urls[0], post["fb_caption"]) if reel
+                               else self.meta.fb_publish(urls, post["fb_caption"]))
                 post["fb_post_id"], post["fb_url"] = fb_id, link
                 self.stamp(post)
                 self.store.flush("Posts")

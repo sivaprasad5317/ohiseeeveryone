@@ -72,6 +72,19 @@ class Bot:
             return [self._call("sendPhoto", data, {"photo": files["f0"]}, timeout=120)]
         return self._call("sendMediaGroup", {"chat_id": self.chat_id, "media": json.dumps(media)}, files, timeout=120)
 
+    def download(self, file_id: str) -> bytes:
+        """Download a file you sent (bots can fetch up to 20 MB)."""
+        path = self._call("getFile", {"file_id": file_id})["file_path"]
+        r = http.request("GET", f"https://api.telegram.org/file/bot{self.token}/{path}", timeout=120)
+        if r.status_code >= 400:
+            raise TelegramError(f"download failed (HTTP {r.status_code})")
+        return r.content
+
+    def video(self, file_id: str, caption: str = "") -> dict:
+        """Re-send a video already on Telegram (no upload)."""
+        self.sent.append(("video", {"file_id": file_id}))
+        return self._call("sendVideo", {"chat_id": self.chat_id, "video": file_id, "caption": caption[:1024]})
+
     def answer(self, callback_id: str, text: str = "") -> None:
         try:
             self._call("answerCallbackQuery", {"callback_query_id": callback_id, "text": text[:190]})
