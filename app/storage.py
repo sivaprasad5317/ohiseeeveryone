@@ -93,16 +93,18 @@ class Media:
         self.changed = True
         return paths
 
-    def save_own(self, post: dict, data: bytes, ext: str) -> list[str]:
-        """Store your own photo/video for posting. Returns repo-relative paths."""
+    def save_own(self, post: dict, data: bytes | list[bytes], ext: str) -> list[str]:
+        """Store your own photo(s)/video for posting. Returns repo-relative paths."""
         self.ensure()
         folder = self.folder(post)
         d = self.dir / folder
         d.mkdir(parents=True, exist_ok=True)
-        rel = f"{folder}/own.{ext}"
-        (self.dir / rel).write_bytes(data)
+        items = data if isinstance(data, list) else [data]
+        names = [f"own.{ext}"] if len(items) == 1 else [f"own_{i}.{ext}" for i in range(1, len(items) + 1)]
+        for name, blob in zip(names, items):
+            (d / name).write_bytes(blob)
         self.changed = True
-        return [rel]
+        return [f"{folder}/{n}" for n in names]
 
     def load_bg(self, post: dict) -> Image.Image | None:
         self.ensure()

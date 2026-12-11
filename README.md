@@ -78,6 +78,7 @@ always forces dry run for that run.
 | a link | Drafts that story now (top priority) |
 | a photo or video with caption `/direct <your caption>` | Posts it right now to Instagram + Facebook with YOUR caption, word for word (Instagram keeps the first 5 hashtags) |
 | a photo or video with caption `/asis <your caption>` | Same, but shows it first with 🚀 Post now / ✅ Approve buttons |
+| 2–10 photos sent together as one album, caption on one of them | One carousel post (works with `/direct`, `/asis` or a plain caption). Videos in an album are left out |
 | a photo or video **with a caption** (link and/or words) | Your own media: captions are written for it; photo posts as a single image, video as a Reel. Only media you own or may use, max 20 MB |
 | `/topic Two stars spotted at a studio` | Drafts from your text (marked RUMOUR unless an outlet confirms it) |
 | `/find` | Top 5 fresh stories with "Draft" buttons |

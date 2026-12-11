@@ -30,6 +30,7 @@ HELP = """📖 Commands
 • /delete <id>
 • Your image + caption, posted EXACTLY as you wrote it: send the photo/video with the caption
   starting /direct (posts now) or /asis (shows it first, with Post now / Approve buttons).
+• Several photos at once (up to 10, as one album): put the caption on any one of them → one carousel post.
 • Send your own photo or video with a caption (link and/or words): captions are written, photo posts as is,
   video posts as a Reel. Only media you own or may use. Max 20 MB.
 • /watch @handle · /unwatch @handle · /watchlist
@@ -46,8 +47,11 @@ def handle(p, update: dict) -> None:
         on_button(p, cq.get("data", ""), (cq.get("message") or {}).get("message_id"))
         return
     msg = update.get("message") or {}
-    from .own_media import handle_upload, media_in
+    from .own_media import album_add, handle_upload, media_in
 
+    if media_in(msg) and msg.get("media_group_id"):  # one photo of an album: collected, posted together
+        album_add(p, msg)
+        return
     if media_in(msg):  # your own photo/video with a caption
         handle_upload(p, msg)
         return

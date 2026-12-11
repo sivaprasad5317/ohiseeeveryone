@@ -78,10 +78,57 @@ def test_photo_without_caption_asks_for_one(pipeline, net):
     assert pipeline.store.rows("Posts") == [] and any("caption" in t for t in tg_texts(net))
 
 
-def test_album_extras_are_ignored_quietly(pipeline, net):
-    net.telegram_updates = [photo_msg(caption="", group="g1")]
+def test_album_without_caption_asks_for_one(pipeline, net):
+    net.telegram_updates = [photo_msg(caption="", group="g1"), photo_msg(caption="", group="g1", w=900)]
     pipeline.step_updates()
-    assert pipeline.store.rows("Posts") == [] and not tg_texts(net)
+    assert pipeline.store.rows("Posts") == [] and any("no caption" in t for t in tg_texts(net))
+
+
+def album(caption, n=2, group="g7", date=0):
+    msgs = []
+    for i in range(n):
+        u = photo_msg(caption=caption if i == 0 else "", group=group, w=1000 + i)
+        u["message"]["photo"][-1]["file_id"] = f"P{i}"
+        u["message"]["message_id"] = 50 + i
+        u["message"]["date"] = date
+        msgs.append(u)
+    return msgs
+
+
+def test_album_direct_posts_one_carousel(pipeline, net):
+    pipeline.s.dry_run = False
+    net.tg_file = jpeg(1080, 1080)
+    net.telegram_updates = album("/direct Two looks from the premiere ✨ #Premiere", n=3)
+    pipeline.step_updates()
+    posts = pipeline.store.rows("Posts")
+    assert len(posts) == 1 and posts[0]["format"] == "carousel" and posts[0]["state"] == "posted"
+    assert len(json.loads(posts[0]["image_urls"])) == 3
+    assert net.count(r"/media_publish$") == 1 and net.count(r"/feed$") == 1  # one IG carousel, one FB post
+    for path in json.loads(posts[0]["image_urls"]):   # every slide padded to 4:5 so Instagram accepts them
+        im = Image.open(pipeline.media.dir / path)
+        assert abs(im.width / im.height - 0.8) < 0.01
+
+
+def test_album_plain_caption_gets_written_captions(pipeline, net):
+    net.tg_file = jpeg(1080, 1350)
+    net.telegram_updates = album("Raaka premiere in Mumbai tonight", n=2)
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    assert post["format"] == "carousel" and post["story_id"] and post["state"] == "drafted"
+    assert net.count("sendMediaGroup") >= 1
+
+
+def test_album_waits_until_all_photos_arrived(pipeline, net):
+    import time
+
+    net.tg_file = jpeg(1080, 1080)
+    net.telegram_updates = album("/asis Fresh pics", n=2, date=int(time.time()))  # just sent
+    pipeline.step_updates()
+    assert pipeline.store.rows("Posts") == [] and pipeline.store.cfg("albums")  # kept for the next run
+    from app.own_media import finish_albums
+
+    finish_albums(pipeline, now=time.time() + 60)
+    assert len(pipeline.store.rows("Posts")) == 1 and pipeline.store.cfg("albums") == "{}"
 
 
 def test_too_big_video_is_refused(pipeline, net):

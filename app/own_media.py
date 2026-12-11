@@ -7,8 +7,10 @@ accepts). Only send media you own or have permission to use.
 from __future__ import annotations
 
 import io
+import json
 import logging
 import re
+import time
 
 from PIL import Image, ImageFilter, ImageOps
 
@@ -37,13 +39,16 @@ def media_in(msg: dict) -> dict | None:
     return None
 
 
-def fit_for_instagram(data: bytes) -> bytes:
-    """Keep the whole photo, padding with a blurred copy if it's taller than 4:5 or wider than 1.91:1."""
+def fit_for_instagram(data: bytes, ratio_to: float | None = None) -> bytes:
+    """Keep the whole photo, padding with a blurred copy if it's taller than 4:5 or wider than 1.91:1.
+    ratio_to (e.g. 4/5) pads every photo to exactly that shape: carousel slides must match."""
     im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
     if im.width > 1440:
         im = im.resize((1440, round(im.height * 1440 / im.width)), Image.LANCZOS)
     ratio = im.width / im.height
-    if ratio < IG_MIN_RATIO:      # too tall: make a 4:5 canvas
+    if ratio_to:
+        w, h = (round(im.height * ratio_to), im.height) if ratio < ratio_to else (im.width, round(im.width / ratio_to))
+    elif ratio < IG_MIN_RATIO:      # too tall: make a 4:5 canvas
         w, h = round(im.height * IG_MIN_RATIO), im.height
     elif ratio > IG_MAX_RATIO:    # too wide
         w, h = im.width, round(im.width / IG_MAX_RATIO)
@@ -96,8 +101,6 @@ def handle_upload(p, msg: dict) -> None:
     mode, text = exact_mode(msg.get("caption") or "")
     if mode:
         return handle_exact(p, media, what, mode, text)
-    if not text and msg.get("media_group_id"):
-        return  # extra photos of an album: only the captioned one is used
     if not text:
         p.bot.send(f"📎 Got your {what}, but I need to know what it's about. Send it again with a caption: "
                    "a news link and/or a few words (e.g. 'Raaka trailer launch in Mumbai today').")
@@ -127,3 +130,76 @@ def handle_exact(p, media: dict, what: str, mode: str, caption: str) -> None:
     if media["kind"] == "photo":
         data = fit_for_instagram(data)
     p.draft_exact(media["kind"], data, media["file_id"], caption, post_now=mode == "direct")
+
+
+# ---------------------------------------------------------------- albums (several photos in one message)
+ALBUM_WAIT_S = 45  # Telegram sends an album as separate messages; wait until they have all arrived
+MAX_ALBUM = 10     # Instagram carousels take up to 10
+
+
+def _albums(p) -> dict:
+    try:
+        return json.loads(p.store.cfg("albums") or "{}")
+    except ValueError:
+        return {}
+
+
+def album_add(p, msg: dict) -> None:
+    media = media_in(msg)
+    albums = _albums(p)
+    a = albums.setdefault(str(msg["media_group_id"]), {"items": [], "caption": "", "last": 0})
+    if media["file_id"] not in [i["file_id"] for i in a["items"]]:
+        a["items"].append({**media, "message_id": msg.get("message_id", 0)})
+    if (msg.get("caption") or "").strip():
+        a["caption"] = msg["caption"]
+    a["last"] = max(a["last"], int(msg.get("date") or 0))
+    p.store.set_cfg("albums", json.dumps(albums))
+
+
+def finish_albums(p, now: float | None = None) -> None:
+    albums = _albums(p)
+    if not albums:
+        return
+    now = time.time() if now is None else now
+    for gid, a in list(albums.items()):
+        if now - a["last"] < ALBUM_WAIT_S:
+            continue  # more photos may still be on their way: the next run picks it up
+        del albums[gid]
+        p.store.set_cfg("albums", json.dumps(albums))  # saved first: a failure never loops
+        post_album(p, a)
+    p.store.set_cfg("albums", json.dumps(albums))
+
+
+def post_album(p, a: dict) -> None:
+    items = sorted(a["items"], key=lambda i: i.get("message_id", 0))
+    photos = [i for i in items if i["kind"] == "photo"]
+    if len(photos) < len(items):
+        p.bot.send("ℹ️ Albums are posted as a photo carousel, so the video(s) in it were left out. "
+                   "Send a video on its own to post it as a Reel.")
+    if not photos:
+        return
+    if len(photos) > MAX_ALBUM:
+        p.bot.send(f"ℹ️ Instagram carousels take up to {MAX_ALBUM} photos, so I used the first {MAX_ALBUM}.")
+        photos = photos[:MAX_ALBUM]
+    mode, text = exact_mode(a.get("caption") or "")
+    if not text:
+        p.bot.send(f"📎 Got {len(photos)} photos but no caption. Send them again as one album with a caption on "
+                   "one of them: /direct <caption> to post as is, or a link / a few words to get captions written.")
+        return
+    big = [i for i in photos if i["size"] > MAX_DOWNLOAD]
+    if big:
+        p.bot.send(f"⚠️ {len(big)} photo(s) are over 20 MB (Telegram's limit for bots). Send smaller versions.")
+        return
+    if not mode:
+        p.bot.send(f"⏳ Writing captions for your {len(photos)} photos…")
+    ratio = 4 / 5 if len(photos) > 1 else None
+    data = [fit_for_instagram(p.bot.download(i["file_id"]), ratio) for i in photos]
+    ids = ",".join(i["file_id"] for i in photos)
+    if len(data) == 1:
+        data = data[0]
+    if mode:
+        p.draft_exact("photo", data, ids, text, post_now=mode == "direct")
+    else:
+        from .commands import story_from_link
+
+        p.draft_own(story_item(text, story_from_link), "photo", data, ids)

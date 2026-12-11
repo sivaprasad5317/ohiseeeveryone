@@ -49,6 +49,7 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "auto_done": "",           # last automatic check handled, e.g. "2026-12-07 13:00"
     "auto_pending": "",        # draft from the last automatic check, waiting for your approval
     "auto_try": "",            # retries of the current automatic check (if drafting fails)
+    "albums": "",              # photos of an album still arriving (posted together as one carousel)
     "gemini_good_model": "",   # backup Gemini model that worked today, when the main one is overloaded
     "stories_per_fetch": "1",  # how many new stories to save from each news check
 }

@@ -105,7 +105,13 @@ class Pipeline:
         self.send_preview(post, note)
         return post
 
-    def draft_own(self, item: dict, kind: str, data: bytes, file_id: str) -> dict | None:
+    @staticmethod
+    def _own_format(kind: str, data) -> str:
+        if kind == "video":
+            return "reel"
+        return "carousel" if isinstance(data, list) and len(data) > 1 else "single"
+
+    def draft_own(self, item: dict, kind: str, data, file_id: str) -> dict | None:
         """Your own photo/video + your words → a draft (captions by Gemini, no AI image)."""
         ranker.merge_items(self.store, [item], self.now)
         story = ranker.find_similar(self.store.rows("Stories"), item["title"]) or {
@@ -122,7 +128,7 @@ class Pipeline:
             "the story text. Do not describe what the photo/video shows beyond what the text says."))
         pid = self.store.next_post_id()
         post = {
-            "id": pid, "story_id": story["id"], "format": "single" if kind == "photo" else "reel",
+            "id": pid, "story_id": story["id"], "format": self._own_format(kind, data),
             "template": "own", "theme": "", "kicker": "", "title": d.title, "stat_value": "", "stat_label": "",
             "ribbon_text": "", "headline": "", "slides": "[]", "ig_caption": d.instagram_caption,
             "fb_caption": d.facebook_caption, "image_urls": "[]", "state": "drafted", "ig_url": "", "fb_url": "",
@@ -139,7 +145,7 @@ class Pipeline:
         self.send_preview(post)
         return post
 
-    def draft_exact(self, kind: str, data: bytes, file_id: str, caption: str, post_now: bool) -> dict | None:
+    def draft_exact(self, kind: str, data, file_id: str, caption: str, post_now: bool) -> dict | None:
         """Your own media with your own caption, used word for word on both Instagram and Facebook
         (Instagram keeps only the first 5 hashtags). post_now=True publishes straight away (/direct)."""
         links = [u for u in re.findall(r"https?://\S+", caption)]
@@ -152,7 +158,7 @@ class Pipeline:
         pid = self.store.next_post_id()
         first = caption.strip().splitlines()[0] if caption.strip() else ""
         post = {
-            "id": pid, "story_id": "", "format": "single" if kind == "photo" else "reel",
+            "id": pid, "story_id": "", "format": self._own_format(kind, data),
             "template": "own", "theme": "", "kicker": "", "title": first[:80], "stat_value": "", "stat_label": "",
             "ribbon_text": "", "headline": "", "slides": "[]", "ig_caption": ig, "fb_caption": caption.strip(),
             "image_urls": "[]", "state": "drafted", "ig_url": "", "fb_url": "", "error": "",
@@ -231,13 +237,16 @@ class Pipeline:
         if post.get("media_kind") == "video":
             self.bot.video(post["tg_file_id"])
         else:
-            self.bot.album(self.media.files(post)[:1])
+            files = self.media.files(post)
+            self.bot.album(files if post.get("format") == "carousel" else files[:1])
         badge = "⚠️ RUMOUR" if post.get("status") == "rumour" else "✅ CONFIRMED"
         if not post.get("story_id"):
             badge = "✍️ your words"
         what = "🎬 your video → Reel" if post.get("media_kind") == "video" else "🖼 your photo"
         if not post.get("story_id"):
             what += " · your caption, as is"
+        if post.get("format") == "carousel":
+            what = what.replace("your photo", f"your {len(self.media.files(post))} photos (carousel)")
         text = (f"{self.preview_note + chr(10) * 2 if self.preview_note else ''}📝 Draft #{post['id']} · {what} · {badge}\n"
                 f"\n📸 INSTAGRAM\n{post['ig_caption']}\n\n📘 FACEBOOK\n{post['fb_caption']}")
         pid = post["id"]
@@ -358,6 +367,12 @@ class Pipeline:
             self.store.flush("Config")
         if url and updates:
             bridge.ack(url, self.s.telegram_token, [int(u["update_id"]) for u in updates])
+        try:  # photo albums arrive as one message per photo: post them together once all have arrived
+            from .own_media import finish_albums
+
+            finish_albums(self)
+        except Exception as e:
+            self.report_error("photo album", e)
         return handled
 
     def set_mode(self, live: bool) -> None:
