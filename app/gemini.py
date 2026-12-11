@@ -44,6 +44,7 @@ Hard rules:
   Warm cinematic lighting, bokeh, deep colours, movie-poster illustration. Generic stylised figures or
   silhouettes only. NEVER name a real person, NEVER describe a real person's likeness, no text, no letters,
   no logos. Do not mention composition, we add that.
+- category: exactly one of BOLLYWOOD, HOLLYWOOD, SOUTH, OTT, MUSIC, EVENT, SPORTS, TV.
 Return ONLY a JSON object with exactly these keys:
 category, status, template, theme, kicker, title, stat_value, stat_label, ribbon_text, headline, slides,
 instagram_caption, facebook_caption, image_prompt, source_outlet"""

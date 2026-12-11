@@ -142,3 +142,25 @@ def test_day_numbers_keep_stories_apart():
     ranker.merge_items(store, [item("Nritya box office day 1: film earns Rs 6 crore"),
                                item("Nritya box office day 2: film earns Rs 8 crore", source="Times of India")])
     assert len(store.rows("Stories")) == 2
+
+
+def test_odd_categories_are_mapped_not_rejected():
+    from app.models import normalise_category
+
+    assert normalise_category("SPORTS") == "SPORTS"
+    assert normalise_category("Cricket") == "SPORTS"
+    assert normalise_category("television") == "TV"
+    assert normalise_category("ENTERTAINMENT") == "BOLLYWOOD"
+    assert normalise_category("Awards ceremony") == "EVENT"
+
+
+def test_instagram_link_preview_is_cleaned():
+    from app.commands import _instagram_meta
+
+    title, desc, outlet = _instagram_meta(
+        "https://www.instagram.com/p/ABC123/",
+        'Instant Bollywood on Instagram: "The KSCA is considering a special farewell. More soon!"',
+        '12K likes, 30 comments - instantbollywood on December 10, 2026: "The KSCA is considering a special '
+        'farewell. More soon!"')
+    assert title == "The KSCA is considering a special farewell."
+    assert "Instagram" not in title and outlet == "Instagram @instantbollywood"

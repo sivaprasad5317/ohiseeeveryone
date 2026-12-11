@@ -6,7 +6,27 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-Category = Literal["BOLLYWOOD", "HOLLYWOOD", "SOUTH", "OTT", "MUSIC", "EVENT"]
+Category = Literal["BOLLYWOOD", "HOLLYWOOD", "SOUTH", "OTT", "MUSIC", "EVENT", "SPORTS", "TV"]
+CATEGORIES = ["BOLLYWOOD", "HOLLYWOOD", "SOUTH", "OTT", "MUSIC", "EVENT", "SPORTS", "TV"]
+_CATEGORY_WORDS = [  # Gemini sometimes invents a category; map it instead of failing the whole draft
+    ("SPORTS", ("SPORT", "CRICKET", "IPL", "FOOTBALL", "ATHLET", "OLYMPIC")),
+    ("TV", ("TV", "TELEVISION", "REALITY", "SERIAL", "BIGG BOSS")),
+    ("OTT", ("OTT", "STREAM", "WEB SERIES", "NETFLIX", "PRIME")),
+    ("SOUTH", ("SOUTH", "TOLLYWOOD", "KOLLYWOOD", "MOLLYWOOD", "SANDALWOOD", "TAMIL", "TELUGU", "MALAYALAM", "KANNADA")),
+    ("HOLLYWOOD", ("HOLLYWOOD", "INTERNATIONAL", "GLOBAL", "K-POP", "KPOP")),
+    ("MUSIC", ("MUSIC", "SONG", "ALBUM", "CONCERT", "SINGER")),
+    ("EVENT", ("EVENT", "AWARD", "WEDDING", "PARTY", "FESTIVAL", "RED CARPET", "FELICITATION", "CEREMONY")),
+]
+
+
+def normalise_category(v) -> str:
+    s = str(v or "").strip().upper().replace("_", " ")
+    if s in CATEGORIES:
+        return s
+    for cat, words in _CATEGORY_WORDS:
+        if any(w in s for w in words):
+            return cat
+    return "BOLLYWOOD"  # the page's default (entertainment, celebrity, films, gossip…)
 
 
 def _max_words(v: str, n: int, name: str) -> str:
@@ -32,6 +52,11 @@ class Draft(BaseModel):
     facebook_caption: str
     image_prompt: str = Field(min_length=40)
     source_outlet: str = ""
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _cat(cls, v):
+        return normalise_category(v)
 
     @field_validator("kicker")
     @classmethod

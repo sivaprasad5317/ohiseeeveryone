@@ -110,8 +110,25 @@ def story_from_link(url: str) -> dict:
         pass
     host = urlparse(url).netloc.removeprefix("www.")
     outlet = site or host
+    if host.endswith("instagram.com"):
+        title, desc, outlet = _instagram_meta(url, title, desc)
     return {"title": title or url, "url": url, "source": outlet, "source_type": "me", "published": now_ist(),
             "summary": desc[:600], "kind": "news" if safety.outlet_tier(url) else "gossip"}
+
+
+def _instagram_meta(url: str, title: str, desc: str) -> tuple[str, str, str]:
+    """Instagram link previews look like 'Page on Instagram: "caption"' and
+    '12K likes, 30 comments - handle on December 10, 2026: "caption"'. Keep just the caption as the story."""
+    def quoted(s: str) -> str:
+        m = re.search(r':\s*["\u201c](.+)', s, re.S)
+        return m.group(1).rstrip().rstrip('"\u201d').strip() if m else ""
+
+    caption = quoted(desc) or quoted(title) or desc or title
+    handle = m.group(1) if (m := re.search(r" - ([\w.]+) on ", desc)) else ""
+    if not handle:
+        handle = m.group(1) if (m := re.match(r"https?://(?:www\.)?instagram\.com/([\w.]+)/(?:p|reel)/", url)) else ""
+    first = re.split(r"(?<=[.!?])\s|\n", caption.strip(), maxsplit=1)[0]
+    return (first[:200] or url), caption[:600], (f"Instagram @{handle}" if handle else "Instagram")
 
 
 def draft_from_item(p, item: dict) -> None:
