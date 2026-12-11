@@ -32,8 +32,8 @@ Hard rules:
   ribbon_text: max 6 words. headline: max 12 words (only for template "headline").
 - stat_value/stat_label only for boxoffice (e.g. "₹5.5–6.15 CR" / "INDIA NET"), else null.
 - slides: 2 or 3 short carousel slides (1-3 sentences each, under 200 characters).
-- instagram_caption: a hook line, 3-5 short lines, a question to drive comments, the Source line, then 15-20
-  relevant hashtags. Under 2,200 characters. Emojis welcome but not too many.
+- instagram_caption: a hook line, 3-5 short lines, a question to drive comments, the Source line, then 3-5
+  relevant hashtags (Instagram allows at most 5). Under 2,200 characters. Emojis welcome but not too many.
 - facebook_caption: slightly longer and more explanatory, Source line, 2-5 hashtags.
 - template: boxoffice (collections), announcement (trailer, release date, new film, casting),
   headline (general news and gossip), event (awards, weddings, parties, red carpet).

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from . import bridge, commands, ranker, scheduler, sources_ig, sources_rss
 from .composer import CardSpec, render_carousel
 from .composer.placeholder import stage
+from .models import limit_hashtags
 from .config import MAX_WAITING_DRAFTS, Settings, now_ist
 from .gemini import Gemini, GeminiError
 from .imagegen import ImageError, generate
@@ -251,6 +252,10 @@ class Pipeline:
             self.store.flush("Posts")
             return
         errors = []
+        capped = limit_hashtags(post.get("ig_caption", ""))  # older drafts / your edits: Instagram allows 5
+        if capped != post.get("ig_caption"):
+            post["ig_caption"] = capped
+            self.stamp(post)
         if not post.get("ig_url"):
             try:
                 if self.meta.ig_quota_left() <= 0:

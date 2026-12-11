@@ -15,7 +15,7 @@ def rumour_drafts(net):
     """Your own words aren't an outlet, so drafts are hedged as RUMOUR (same rule as /topic)."""
     d = good_draft(status="rumour", template="announcement", stat_value=None, stat_label=None,
                    instagram_caption="Raaka team reportedly launched the trailer today! 🎬\nSource: our page\n"
-                                     + " ".join(f"#tag{i}" for i in range(16)),
+                                     + " ".join(f"#tag{i}" for i in range(5)),
                    facebook_caption="The Raaka trailer was reportedly launched today.\nSource: our page\n#Raaka")
     net.gemini_queue = [d] * 6
 

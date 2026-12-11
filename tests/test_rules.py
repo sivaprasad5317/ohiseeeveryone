@@ -164,3 +164,23 @@ def test_instagram_link_preview_is_cleaned():
         'farewell. More soon!"')
     assert title == "The KSCA is considering a special farewell."
     assert "Instagram" not in title and outlet == "Instagram @instantbollywood"
+
+
+def test_instagram_hashtags_capped_at_five():
+    from app.models import Draft, limit_hashtags
+    from fakes import good_draft
+
+    many = "Big news!\nSource: HT\n" + " ".join(f"#t{i}" for i in range(18))
+    assert limit_hashtags(many).count("#") == 5
+    d = Draft.model_validate(good_draft(instagram_caption=many))
+    assert d.instagram_caption.count("#") == 5 and d.instagram_caption.endswith("#t4")
+
+
+def test_old_drafts_are_trimmed_when_posting(pipeline, net):
+    pipeline.s.dry_run = False
+    pipeline.step_fetch()
+    post = pipeline.step_draft()[0]
+    post["ig_caption"] += " " + " ".join(f"#extra{i}" for i in range(15))
+    pipeline.publish(post, force=True)
+    sent = [kw["data"]["caption"] for m, u, kw in net.calls if u.endswith("/media") and "caption" in (kw.get("data") or {})]
+    assert sent and all(c.count("#") <= 5 for c in sent)

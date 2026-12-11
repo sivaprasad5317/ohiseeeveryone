@@ -29,6 +29,23 @@ def normalise_category(v) -> str:
     return "BOLLYWOOD"  # the page's default (entertainment, celebrity, films, gossip…)
 
 
+IG_MAX_HASHTAGS = 5  # Instagram's limit since Dec 2025 (posts and Reels; caption + comments)
+
+
+def limit_hashtags(text: str, n: int = IG_MAX_HASHTAGS) -> str:
+    """Keep the first n hashtags, drop the rest (and the extra spaces they leave)."""
+    seen = 0
+
+    def keep(m: re.Match) -> str:
+        nonlocal seen
+        seen += 1
+        return m.group(0) if seen <= n else ""
+
+    out = re.sub(r"#\w+", keep, text or "")
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    return "\n".join(line.rstrip() for line in out.splitlines()).strip()
+
+
 def _max_words(v: str, n: int, name: str) -> str:
     v = " ".join((v or "").split())
     if len(v.split()) > n:
@@ -93,9 +110,9 @@ class Draft(BaseModel):
     def _ig(cls, v: str) -> str:
         if len(v) > 2200:
             raise ValueError("instagram_caption must be under 2200 characters")
-        tags = re.findall(r"#\w+", v)
-        if not 15 <= len(tags) <= 20:
-            raise ValueError(f"instagram_caption needs 15-20 hashtags, has {len(tags)}")
+        v = limit_hashtags(v)  # more than 5: keep the first 5 instead of failing the draft
+        if not re.findall(r"#\w+", v):
+            raise ValueError("instagram_caption needs 3-5 hashtags")
         if "source:" not in v.lower():
             raise ValueError("instagram_caption must include 'Source: <outlet>'")
         return v

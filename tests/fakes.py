@@ -55,7 +55,7 @@ def good_draft(**over) -> dict:
         "stat_label": "India Net", "ribbon_text": "Day 1 • Early trade estimates", "headline": None,
         "slides": ["The period drama opened to packed shows.", "Trade expects a strong weekend."],
         "instagram_caption": "Nritya is dancing at the box office! 💃\nDay 1 looks strong.\nWill it cross ₹20 CR?\n"
-                             "Source: Hindustan Times\n" + " ".join(f"#tag{i}" for i in range(16)),
+                             "Source: Hindustan Times\n" + " ".join(f"#tag{i}" for i in range(5)),
         "facebook_caption": "Nritya opened well on Day 1 with early estimates of ₹5.5–6.15 crore.\n"
                             "Source: Hindustan Times\n#Bollywood #BoxOffice",
         "image_prompt": "a classical dancer in a flowing red costume on a grand theatre stage with velvet drapes, "

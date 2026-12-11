@@ -373,6 +373,11 @@ def c_edit(p, a, rest):
         return
     field, value = m.group(2), m.group(3).strip()
     if field in ("ig", "fb"):
+        if field == "ig" and value.count("#") > 5:
+            from .models import limit_hashtags
+
+            value = limit_hashtags(value)
+            p.bot.send("ℹ️ Instagram allows 5 hashtags, so I kept the first 5.")
         post["ig_caption" if field == "ig" else "fb_caption"] = value
         p.stamp(post)
         p.send_preview(post)
