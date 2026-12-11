@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import random
+import re
 import traceback
 from datetime import datetime, timedelta
 
@@ -138,6 +139,38 @@ class Pipeline:
         self.send_preview(post)
         return post
 
+    def draft_exact(self, kind: str, data: bytes, file_id: str, caption: str, post_now: bool) -> dict | None:
+        """Your own media with your own caption, used word for word on both Instagram and Facebook
+        (Instagram keeps only the first 5 hashtags). post_now=True publishes straight away (/direct)."""
+        links = [u for u in re.findall(r"https?://\S+", caption)]
+        ok, why = check_story(caption, links, "confirmed")
+        if not ok:
+            self.bot.send(f"🚫 Not posting this one: {why}. Add a link to a major news outlet in the caption, "
+                          "or post it from the Instagram/Facebook apps yourself.")
+            return None
+        ig = limit_hashtags(caption)
+        pid = self.store.next_post_id()
+        first = caption.strip().splitlines()[0] if caption.strip() else ""
+        post = {
+            "id": pid, "story_id": "", "format": "single" if kind == "photo" else "reel",
+            "template": "own", "theme": "", "kicker": "", "title": first[:80], "stat_value": "", "stat_label": "",
+            "ribbon_text": "", "headline": "", "slides": "[]", "ig_caption": ig, "fb_caption": caption.strip(),
+            "image_urls": "[]", "state": "drafted", "ig_url": "", "fb_url": "", "error": "",
+            "created_at": self.now.isoformat(timespec="minutes"), "approved_at": "", "posted_at": "",
+            "status": "confirmed", "image_prompt": "", "seed": 0, "version": 1, "ig_media_id": "", "fb_post_id": "",
+            "category": "", "outlet": "", "rumour_word": "", "media_kind": kind, "tg_file_id": file_id,
+        }
+        post["image_urls"] = json.dumps(self.media.save_own(post, data, "jpg" if kind == "photo" else "mp4"))
+        self.store.rows("Posts").append(post)
+        self.stamp(post)
+        if ig != caption.strip():
+            self.bot.send("ℹ️ Instagram allows 5 hashtags, so Instagram gets the first 5. Facebook gets them all.")
+        if post_now:
+            commands.post_now(self, post)
+        else:
+            self.send_preview(post)
+        return post
+
     def spec(self, post: dict) -> CardSpec:
         return CardSpec(template=post["template"], theme=post["theme"], kicker=post.get("kicker", ""),
                         title=post.get("title", ""), stat_value=post.get("stat_value", ""),
@@ -200,7 +233,11 @@ class Pipeline:
         else:
             self.bot.album(self.media.files(post)[:1])
         badge = "⚠️ RUMOUR" if post.get("status") == "rumour" else "✅ CONFIRMED"
+        if not post.get("story_id"):
+            badge = "✍️ your words"
         what = "🎬 your video → Reel" if post.get("media_kind") == "video" else "🖼 your photo"
+        if not post.get("story_id"):
+            what += " · your caption, as is"
         text = (f"{self.preview_note + chr(10) * 2 if self.preview_note else ''}📝 Draft #{post['id']} · {what} · {badge}\n"
                 f"\n📸 INSTAGRAM\n{post['ig_caption']}\n\n📘 FACEBOOK\n{post['fb_caption']}")
         pid = post["id"]
@@ -210,7 +247,10 @@ class Pipeline:
         ])
 
     def new_text(self, post: dict) -> None:
-        story = self.store.story(post["story_id"]) or {"title": post["title"], "status": post["status"]}
+        story = self.store.story(post["story_id"]) or {
+            "title": post["title"], "summary": post.get("fb_caption", ""),
+            # your own caption isn't a news outlet: an AI rewrite of it is hedged like /topic
+            "status": post["status"] if post.get("story_id") else "rumour"}
         d = self.gemini.draft(story, extra="Write a fresh angle: different hook, kicker and slides.",
                               keep={"template": post["template"], "theme": post["theme"]})
         post.update({"kicker": d.kicker, "title": d.title, "stat_value": d.stat_value or "",

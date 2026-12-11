@@ -28,6 +28,8 @@ HELP = """📖 Commands
 • /template <id> boxoffice|announcement|headline|event
 • /edit <id> <field> <text>  (kicker, title, stat_value, stat_label, ribbon_text, headline, ig, fb)
 • /delete <id>
+• Your image + caption, posted EXACTLY as you wrote it: send the photo/video with the caption
+  starting /direct (posts now) or /asis (shows it first, with Post now / Approve buttons).
 • Send your own photo or video with a caption (link and/or words): captions are written, photo posts as is,
   video posts as a Reel. Only media you own or may use. Max 20 MB.
 • /watch @handle · /unwatch @handle · /watchlist

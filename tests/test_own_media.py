@@ -119,3 +119,63 @@ def test_fit_for_instagram():
     assert wide.width == 1440 and abs(wide.width / wide.height - 1.91) < 0.01
     ok = Image.open(io.BytesIO(fit_for_instagram(jpeg(1080, 1080))))
     assert ok.size == (1080, 1080)
+
+
+def test_direct_posts_exact_caption_now(pipeline, net):
+    pipeline.s.dry_run = False
+    net.tg_file = jpeg(1080, 1350)
+    cap = "Raaka trailer is OUT! 🎬\nWho's watching?\n#Raaka #Bollywood #Trailer #Film #Cinema #India #Movies"
+    net.telegram_updates = [photo_msg(caption="/direct " + cap)]
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    assert post["state"] == "posted" and post["ig_url"] and post["fb_url"]
+    assert net.count("generativelanguage") == 0 and net.count("api.cloudflare.com") == 0  # no AI at all
+    ig = [kw["data"]["caption"] for m, u, kw in net.calls if u.endswith("/media") and (kw.get("data") or {}).get("caption")]
+    fb = [kw["data"]["caption"] for m, u, kw in net.calls if u.endswith("/photos")]
+    assert ig[0].startswith("Raaka trailer is OUT! 🎬\nWho's watching?") and ig[0].count("#") == 5
+    assert fb[0] == cap  # Facebook gets your caption word for word
+
+
+def test_asis_shows_preview_first(pipeline, net):
+    pipeline.s.dry_run = False
+    net.tg_file = jpeg(1080, 1080)
+    net.telegram_updates = [photo_msg(caption="/asis Big night at the awards ✨ #Awards")]
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    assert post["state"] == "drafted" and post["ig_caption"] == "Big night at the awards ✨ #Awards"
+    assert net.count("graph.facebook.com") == 0
+    assert any("your caption, as is" in t for t in tg_texts(net))
+    net.telegram_updates = [owner_btn(f"pn:{post['id']}")]
+    pipeline.step_updates()
+    assert post["state"] == "posted"
+
+
+def test_direct_video_is_reel_and_dry_run_respected(pipeline, net):
+    pipeline.s.dry_run = True
+    net.tg_file = b"fake mp4"
+    net.telegram_updates = [video_msg(caption="/direct@ohiseeeveryonebot Behind the scenes 🎥")]
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    assert post["format"] == "reel" and post["fb_caption"] == "Behind the scenes 🎥"
+    assert net.count("graph.facebook.com") == 0 and any("dry run" in t for t in tg_texts(net))
+
+
+def test_direct_without_caption_explains(pipeline, net):
+    net.telegram_updates = [photo_msg(caption="/direct")]
+    pipeline.step_updates()
+    assert pipeline.store.rows("Posts") == [] and any("Put your caption after /direct" in t for t in tg_texts(net))
+
+
+def test_direct_still_blocks_sensitive_without_outlet(pipeline, net):
+    net.tg_file = jpeg(800, 800)
+    net.telegram_updates = [photo_msg(caption="/direct Famous actor arrested in drugs case")]
+    pipeline.step_updates()
+    assert pipeline.store.rows("Posts") == [] and any("Not posting this one" in t for t in tg_texts(net))
+
+
+def test_normal_photo_upload_unchanged(pipeline, net):
+    net.tg_file = jpeg(800, 800)
+    net.telegram_updates = [photo_msg(caption="Raaka trailer launch in Mumbai today")]
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    assert post["story_id"] and net.count("generativelanguage") >= 1  # captions still written for you

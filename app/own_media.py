@@ -74,6 +74,18 @@ def story_item(text: str, story_from_link) -> dict:
             "summary": words, "kind": "gossip"}
 
 
+EXACT = re.compile(r"^/(direct|asis)(?:@\w+)?\b[ \t]*\n?", re.I)
+
+
+def exact_mode(caption: str) -> tuple[str, str]:
+    """'/direct …' → ('direct', caption) posts now as is; '/asis …' → ('asis', caption) drafts it as is.
+    Anything else → ('', caption): captions are written for you (the normal way)."""
+    m = EXACT.match(caption or "")
+    if not m:
+        return "", (caption or "").strip()
+    return m.group(1).lower(), caption[m.end():].strip()
+
+
 def handle_upload(p, msg: dict) -> None:
     from .commands import story_from_link
 
@@ -81,7 +93,9 @@ def handle_upload(p, msg: dict) -> None:
     if not media:
         return
     what = "photo" if media["kind"] == "photo" else "video"
-    text = (msg.get("caption") or "").strip()
+    mode, text = exact_mode(msg.get("caption") or "")
+    if mode:
+        return handle_exact(p, media, what, mode, text)
     if not text and msg.get("media_group_id"):
         return  # extra photos of an album: only the captioned one is used
     if not text:
@@ -97,3 +111,19 @@ def handle_upload(p, msg: dict) -> None:
     if media["kind"] == "photo":
         data = fit_for_instagram(data)
     p.draft_own(story_item(text, story_from_link), media["kind"], data, media["file_id"])
+
+
+def handle_exact(p, media: dict, what: str, mode: str, caption: str) -> None:
+    """Your image/video and YOUR caption, unchanged: no Gemini, no AI image."""
+    if not caption:
+        p.bot.send(f"📎 Put your caption after /{mode}, in the same message as the {what}. Example:\n"
+                   f"/{mode} Raaka trailer is out now! 🎬 #Raaka #Bollywood")
+        return
+    if media["size"] > MAX_DOWNLOAD:
+        p.bot.send(f"⚠️ That {what} is {media['size'] / 1e6:.0f} MB. Telegram only lets bots download up to 20 MB. "
+                   "Send a shorter or compressed version.")
+        return
+    data = p.bot.download(media["file_id"])
+    if media["kind"] == "photo":
+        data = fit_for_instagram(data)
+    p.draft_exact(media["kind"], data, media["file_id"], caption, post_now=mode == "direct")
