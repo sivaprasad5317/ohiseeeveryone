@@ -20,8 +20,14 @@ def linked_ig_id(settings) -> str:
         r = http.request("GET", f"https://graph.facebook.com/{settings.graph_version}/{settings.page_id}",
                          params={"fields": "instagram_business_account", "access_token": settings.meta_token},
                          timeout=30, retries=1)
-        return str(((r.json() or {}).get("instagram_business_account") or {}).get("id", ""))
-    except Exception:
+        body = r.json() or {}
+        if "error" in body:
+            err = body["error"]
+            log.warning("Facebook wouldn't say which Instagram account the Page uses: %s (code %s)",
+                        str(err.get("message", ""))[:200], err.get("code"))
+        return str((body.get("instagram_business_account") or {}).get("id", ""))
+    except Exception as e:
+        log.warning("Instagram account lookup failed: %s", type(e).__name__)
         return ""
 
 
@@ -87,6 +93,8 @@ class Meta:
             data = {}
         if r.status_code >= 400 or "error" in data:
             err = data.get("error") or {}
+            log.warning("Meta said: %s (code %s, subcode %s)", str(err.get("message", ""))[:300],
+                        err.get("code"), err.get("error_subcode"))
             raise MetaError(f"{err.get('message', f'HTTP {r.status_code}')} (code {err.get('code', '?')})")
         return data
 
