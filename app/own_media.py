@@ -191,6 +191,15 @@ def album_add(p, msg: dict) -> None:
     p.store.set_cfg("albums", json.dumps(albums))
 
 
+def album_wait_left(p, now: float | None = None) -> float | None:
+    """Seconds until the youngest waiting album is complete; None if no album is waiting."""
+    albums = _albums(p)
+    if not albums:
+        return None
+    now = time.time() if now is None else now
+    return max(0.0, max(ALBUM_WAIT_S - (now - a["last"]) for a in albums.values()))
+
+
 def finish_albums(p, now: float | None = None) -> None:
     albums = _albums(p)
     if not albums:

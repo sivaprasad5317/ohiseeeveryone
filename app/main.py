@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 import logging
 import random
+import os
 import re
+import time
 import traceback
 from datetime import datetime, timedelta
 
@@ -465,6 +467,24 @@ class Pipeline:
         if post:
             self.publish(post)
 
+    def settle_albums(self) -> None:
+        """An album (several photos) is still arriving: wait for it in THIS run, then pick up the rest of
+        its photos and post it. Never leave it for a later run, which may not come for hours at night."""
+        from .own_media import album_wait_left
+
+        left = album_wait_left(self)
+        if left is None:
+            return
+        if left > 0:
+            log.info("photo album arriving: waiting %.0fs for the rest of it", left)
+            if not os.environ.get("OISE_NO_SLEEP"):
+                time.sleep(min(left, 60) + 2)
+        self.step_updates()  # pulls any photos that came in meanwhile, then posts complete albums
+        if album_wait_left(self) is not None:  # clock skew etc.: post what we have rather than wait for hours
+            from .own_media import finish_albums
+
+            finish_albums(self, now=float("inf"))
+
     # ---------------------------------------------------------------- automatic checks (/auto on)
     def skip_unapproved_auto_draft(self) -> None:
         """The draft from the previous automatic check wasn't approved: skip it so it never posts."""
@@ -523,7 +543,12 @@ class Pipeline:
                 return self.step_draft(manual=True)
             return []
 
-        steps = (("telegram", self.step_updates), ("fetch", fetch), ("draft", draft),
+        def telegram():
+            n = self.step_updates()
+            self.settle_albums()
+            return n
+
+        steps = (("telegram", telegram), ("fetch", fetch), ("draft", draft),
                  ("expire", self.step_expire), ("post", self.step_post))
         for name, fn in steps:
             try:

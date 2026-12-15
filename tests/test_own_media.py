@@ -301,3 +301,16 @@ def test_album_with_split_captions(pipeline, net):
     post = pipeline.store.rows("Posts")[-1]
     assert post["format"] == "carousel" and post["state"] == "posted"
     assert post["ig_caption"] == "Carousel for Insta #c" and post["fb_caption"] == "Album for Facebook"
+
+
+def test_run_waits_for_a_fresh_album_and_posts_it(pipeline, net):
+    """Run started 20s after the photos were sent: it must wait and post, not leave it for a later run."""
+    import time
+
+    pipeline.s.dry_run = False
+    net.tg_file = jpeg(1080, 1080)
+    net.telegram_updates = album("/ig Three looks #fashion", n=3, group="g11", date=int(time.time()) - 20)
+    pipeline.run()
+    post = pipeline.store.rows("Posts")[-1]
+    assert post["format"] == "carousel" and post["state"] == "posted" and post["ig_url"] and not post["fb_url"]
+    assert pipeline.store.cfg("albums") == "{}"
