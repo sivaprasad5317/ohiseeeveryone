@@ -210,7 +210,7 @@ def test_direct_video_is_reel_and_dry_run_respected(pipeline, net):
 def test_direct_without_caption_explains(pipeline, net):
     net.telegram_updates = [photo_msg(caption="/direct")]
     pipeline.step_updates()
-    assert pipeline.store.rows("Posts") == [] and any("Put your caption after /direct" in t for t in tg_texts(net))
+    assert pipeline.store.rows("Posts") == [] and any("Put your caption after the command" in t for t in tg_texts(net))
 
 
 def test_direct_still_blocks_sensitive_without_outlet(pipeline, net):
@@ -226,3 +226,78 @@ def test_normal_photo_upload_unchanged(pipeline, net):
     pipeline.step_updates()
     post = pipeline.store.rows("Posts")[-1]
     assert post["story_id"] and net.count("generativelanguage") >= 1  # captions still written for you
+
+
+
+def _captions(net):
+    ig = [kw["data"]["caption"] for m, u, kw in net.calls if u.endswith("/media") and (kw.get("data") or {}).get("caption")]
+    fb = [kw["data"]["caption"] for m, u, kw in net.calls if u.endswith("/photos") and (kw.get("data") or {}).get("caption")]
+    return ig, fb
+
+
+def test_ig_and_fb_get_their_own_captions(pipeline, net):
+    pipeline.s.dry_run = False
+    net.tg_file = jpeg(1080, 1350)
+    net.telegram_updates = [photo_msg(caption="/ig Insta vibes ✨ #Raaka\n/fb Longer Facebook story about the Raaka trailer.")]
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    ig, fb = _captions(net)
+    assert ig == ["Insta vibes ✨ #Raaka"] and fb == ["Longer Facebook story about the Raaka trailer."]
+    assert post["state"] == "posted" and post["ig_url"] and post["fb_url"]
+
+
+def test_ig_only(pipeline, net):
+    pipeline.s.dry_run = False
+    net.tg_file = jpeg(1080, 1080)
+    net.telegram_updates = [photo_msg(caption="/ig Only for Insta #one")]
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    assert post["state"] == "posted" and post["ig_url"] and not post["fb_url"]
+    assert net.count(r"/photos$") == 0 and net.count(r"/feed$") == 0 and not post["error"]
+    net.telegram_updates = [owner_msg(f"/post {post['id']}")]
+    pipeline.step_updates()
+    assert net.count(r"/media_publish$") == 1  # not posted twice
+    assert any("already posted" in t for t in tg_texts(net))
+
+
+def test_fb_only_video(pipeline, net):
+    pipeline.s.dry_run = False
+    net.tg_file = b"fake mp4"
+    net.telegram_updates = [video_msg(caption="/fb Watch the full clip on our page")]
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    assert post["state"] == "posted" and post["fb_url"] and not post["ig_url"]
+    assert net.count("/media_publish") == 0 and net.count(r"/videos$") == 1
+
+
+def test_asis_with_split_captions_previews_both(pipeline, net):
+    net.tg_file = jpeg(1080, 1080)
+    net.telegram_updates = [photo_msg(caption="/asis\n/ig IG text #a\n/fb FB text")]
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    assert post["state"] == "drafted" and post["ig_caption"] == "IG text #a" and post["fb_caption"] == "FB text"
+    preview = [t for t in tg_texts(net) if "Draft #" in t][-1]
+    assert "IG text #a" in preview and "FB text" in preview
+
+
+def test_ig_only_preview_and_dry_run_mention_one_platform(pipeline, net):
+    pipeline.s.dry_run = True
+    net.tg_file = jpeg(1080, 1080)
+    net.telegram_updates = [photo_msg(caption="/asis\n/ig Just Insta")]
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    preview = [t for t in tg_texts(net) if "Draft #" in t][-1]
+    assert "only Instagram" in preview and "FACEBOOK" not in preview
+    net.telegram_updates = [owner_msg(f"/post {post['id']}")]
+    pipeline.step_updates()
+    assert any("to Instagram. Nothing was posted" in t for t in tg_texts(net))
+
+
+def test_album_with_split_captions(pipeline, net):
+    pipeline.s.dry_run = False
+    net.tg_file = jpeg(1080, 1080)
+    net.telegram_updates = album("/ig Carousel for Insta #c\n/fb Album for Facebook", n=2, group="g9")
+    pipeline.step_updates()
+    post = pipeline.store.rows("Posts")[-1]
+    assert post["format"] == "carousel" and post["state"] == "posted"
+    assert post["ig_caption"] == "Carousel for Insta #c" and post["fb_caption"] == "Album for Facebook"

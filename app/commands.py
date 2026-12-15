@@ -30,6 +30,8 @@ HELP = """📖 Commands
 • /delete <id>
 • Your image + caption, posted EXACTLY as you wrote it: send the photo/video with the caption
   starting /direct (posts now) or /asis (shows it first, with Post now / Approve buttons).
+• Different captions: /ig <Instagram caption> and /fb <Facebook caption>, each on its own line in the
+  same caption. Only /ig → Instagram only; only /fb → Facebook only.
 • Several photos at once (up to 10, as one album): put the caption on any one of them → one carousel post.
 • Send your own photo or video with a caption (link and/or words): captions are written, photo posts as is,
   video posts as a Reel. Only media you own or may use. Max 20 MB.
@@ -326,8 +328,11 @@ def post_now(p, post: dict) -> None:
     """Publish right away, whatever the slots say."""
     if post["state"] in ("drafted", "expired", "skipped", "failed"):
         approve(p, post, quiet=True)
-    if post["state"] == "posted" and post.get("ig_url") and post.get("fb_url"):
-        p.bot.send(f"#{post['id']} is already posted:\n{post['ig_url']}\n{post['fb_url']}")
+    from .main import platforms_of
+
+    links = [post.get("ig_url" if x == "ig" else "fb_url") for x in platforms_of(post)]
+    if post["state"] == "posted" and all(links):
+        p.bot.send(f"#{post['id']} is already posted:\n" + "\n".join(links))
         return
     if not p.s.dry_run:
         p.bot.send(f"🚀 Posting #{post['id']} now…")

@@ -27,6 +27,12 @@ THEMES = ["maroon_gold", "teal_navy", "neon", "festive"]
 TEMPLATES = ["boxoffice", "announcement", "headline", "event"]
 
 
+def platforms_of(post: dict) -> list[str]:
+    """Where this post goes: ['ig', 'fb'] normally; one of them for /ig- or /fb-only posts."""
+    p = [x for x in str(post.get("platforms") or "").split(",") if x in ("ig", "fb")]
+    return p or ["ig", "fb"]
+
+
 class Pipeline:
     def __init__(self, settings: Settings, store: Store, bot: Bot, media: Media) -> None:
         self.s = settings
@@ -145,32 +151,41 @@ class Pipeline:
         self.send_preview(post)
         return post
 
-    def draft_exact(self, kind: str, data, file_id: str, caption: str, post_now: bool) -> dict | None:
-        """Your own media with your own caption, used word for word on both Instagram and Facebook
-        (Instagram keeps only the first 5 hashtags). post_now=True publishes straight away (/direct)."""
+    def draft_exact(self, kind: str, data, file_id: str, caption: str = "", post_now: bool = False,
+                    ig: str | None = None, fb: str | None = None) -> dict | None:
+        """Your own media with your own caption(s), word for word (Instagram keeps only the first 5 hashtags).
+        caption = same text on both; or ig / fb = per platform (None = don't post there).
+        post_now=True publishes straight away (/direct, /ig, /fb)."""
+        if caption:
+            ig, fb = caption, caption
+        ig, fb = (ig or "").strip(), (fb or "").strip()
+        caption = ig + "\n" + fb
         links = [u for u in re.findall(r"https?://\S+", caption)]
         ok, why = check_story(caption, links, "confirmed")
         if not ok:
             self.bot.send(f"🚫 Not posting this one: {why}. Add a link to a major news outlet in the caption, "
                           "or post it from the Instagram/Facebook apps yourself.")
             return None
-        ig = limit_hashtags(caption)
+        ig_full, ig = ig, limit_hashtags(ig)
+        platforms = ",".join(x for x, t in (("ig", ig), ("fb", fb)) if t)
         pid = self.store.next_post_id()
-        first = caption.strip().splitlines()[0] if caption.strip() else ""
+        first = (ig or fb).splitlines()[0] if (ig or fb) else ""
         post = {
             "id": pid, "story_id": "", "format": self._own_format(kind, data),
             "template": "own", "theme": "", "kicker": "", "title": first[:80], "stat_value": "", "stat_label": "",
-            "ribbon_text": "", "headline": "", "slides": "[]", "ig_caption": ig, "fb_caption": caption.strip(),
+            "ribbon_text": "", "headline": "", "slides": "[]", "ig_caption": ig, "fb_caption": fb,
             "image_urls": "[]", "state": "drafted", "ig_url": "", "fb_url": "", "error": "",
             "created_at": self.now.isoformat(timespec="minutes"), "approved_at": "", "posted_at": "",
             "status": "confirmed", "image_prompt": "", "seed": 0, "version": 1, "ig_media_id": "", "fb_post_id": "",
             "category": "", "outlet": "", "rumour_word": "", "media_kind": kind, "tg_file_id": file_id,
+            "platforms": "" if platforms == "ig,fb" else platforms,
         }
         post["image_urls"] = json.dumps(self.media.save_own(post, data, "jpg" if kind == "photo" else "mp4"))
         self.store.rows("Posts").append(post)
         self.stamp(post)
-        if ig != caption.strip():
-            self.bot.send("ℹ️ Instagram allows 5 hashtags, so Instagram gets the first 5. Facebook gets them all.")
+        if ig != ig_full:
+            self.bot.send("ℹ️ Instagram allows 5 hashtags, so Instagram gets the first 5."
+                          + (" Facebook gets them all." if fb else ""))
         if post_now:
             commands.post_now(self, post)
         else:
@@ -247,8 +262,14 @@ class Pipeline:
             what += " · your caption, as is"
         if post.get("format") == "carousel":
             what = what.replace("your photo", f"your {len(self.media.files(post))} photos (carousel)")
-        text = (f"{self.preview_note + chr(10) * 2 if self.preview_note else ''}📝 Draft #{post['id']} · {what} · {badge}\n"
-                f"\n📸 INSTAGRAM\n{post['ig_caption']}\n\n📘 FACEBOOK\n{post['fb_caption']}")
+        plats = platforms_of(post)
+        text = f"{self.preview_note + chr(10) * 2 if self.preview_note else ''}📝 Draft #{post['id']} · {what} · {badge}\n"
+        if "ig" in plats:
+            text += f"\n📸 INSTAGRAM\n{post['ig_caption']}\n"
+        if "fb" in plats:
+            text += f"\n📘 FACEBOOK\n{post['fb_caption']}"
+        if len(plats) == 1:
+            text += f"\n\n(only {'Instagram' if plats == ['ig'] else 'Facebook'})"
         pid = post["id"]
         self.bot.send(text[:4000], buttons=[
             [("🚀 Post now", f"pn:{pid}"), ("✅ Approve (slot)", f"ap:{pid}")],
@@ -277,7 +298,8 @@ class Pipeline:
     # ---------------------------------------------------------------- posting
     def publish(self, post: dict, force: bool = False) -> None:
         if self.s.dry_run:
-            self.bot.send(f"🧪 Would publish #{post['id']} now ({post['format']}) to Instagram + Facebook. "
+            where = " + ".join({"ig": "Instagram", "fb": "Facebook"}[x] for x in platforms_of(post))
+            self.bot.send(f"🧪 Would publish #{post['id']} now ({post['format']}) to {where}. "
                           "Nothing was posted (dry run).")
             log.info("dry run: would publish %s", post["id"])
             return
@@ -305,7 +327,8 @@ class Pipeline:
         if capped != post.get("ig_caption"):
             post["ig_caption"] = capped
             self.stamp(post)
-        if not post.get("ig_url"):
+        plats = platforms_of(post)
+        if "ig" in plats and not post.get("ig_url"):
             try:
                 if self.meta.ig_quota_left() <= 0:
                     raise MetaError("Instagram 24h publishing quota used up")
@@ -316,7 +339,7 @@ class Pipeline:
                 self.store.flush("Posts")  # record at once so we never double-post
             except (MetaError, LimitReached) as e:
                 errors.append(f"Instagram: {e}")
-        if not post.get("fb_url"):
+        if "fb" in plats and not post.get("fb_url"):
             try:
                 fb_id, link = (self.meta.fb_publish_video(urls[0], post["fb_caption"]) if reel
                                else self.meta.fb_publish(urls, post["fb_caption"]))

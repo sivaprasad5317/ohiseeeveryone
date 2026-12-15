@@ -91,6 +91,38 @@ def exact_mode(caption: str) -> tuple[str, str]:
     return m.group(1).lower(), caption[m.end():].strip()
 
 
+MARKER = re.compile(r"(?:^|\n)[ \t]*/(direct|asis|ig|fb)(?:@\w+)?\b[ \t]*", re.I)
+
+
+def parse_exact(caption: str) -> tuple[str, str | None, str | None]:
+    """Your caption, split per platform. Returns (mode, instagram_text, facebook_text); a None text means
+    'don't post there'. mode is '' (not an exact post), 'direct' (post now) or 'asis' (show first).
+
+      /direct text            → same text on both, now
+      /ig text                → Instagram only, now
+      /fb text                → Facebook only, now
+      /ig text1  /fb text2    → each its own caption, now (each on its own line)
+      /asis …                 → any of the above, but shown first with buttons
+    """
+    caption = caption or ""
+    marks = list(MARKER.finditer(caption))
+    if not marks or caption[:marks[0].start()].strip():  # must start with the command
+        return "", None, None
+    mode = "asis" if marks[0].group(1).lower() == "asis" else "direct"
+    parts: dict[str, str] = {}
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(caption)
+        key = m.group(1).lower()
+        text = caption[m.end():end].strip()
+        key = "both" if key in ("direct", "asis") else key
+        parts[key] = (parts.get(key, "") + "\n" + text).strip() if text else parts.get(key, "")
+    both = parts.get("both", "")
+    has_split = "ig" in parts or "fb" in parts
+    ig = parts.get("ig") or (both if not has_split or "ig" not in parts and both else None)
+    fb = parts.get("fb") or (both if not has_split or "fb" not in parts and both else None)
+    return mode, (ig or None), (fb or None)
+
+
 def handle_upload(p, msg: dict) -> None:
     from .commands import story_from_link
 
@@ -98,9 +130,10 @@ def handle_upload(p, msg: dict) -> None:
     if not media:
         return
     what = "photo" if media["kind"] == "photo" else "video"
-    mode, text = exact_mode(msg.get("caption") or "")
+    mode, ig, fb = parse_exact(msg.get("caption") or "")
     if mode:
-        return handle_exact(p, media, what, mode, text)
+        return handle_exact(p, media, what, mode, ig, fb)
+    mode, text = exact_mode(msg.get("caption") or "")
     if not text:
         p.bot.send(f"📎 Got your {what}, but I need to know what it's about. Send it again with a caption: "
                    "a news link and/or a few words (e.g. 'Raaka trailer launch in Mumbai today').")
@@ -116,11 +149,13 @@ def handle_upload(p, msg: dict) -> None:
     p.draft_own(story_item(text, story_from_link), media["kind"], data, media["file_id"])
 
 
-def handle_exact(p, media: dict, what: str, mode: str, caption: str) -> None:
-    """Your image/video and YOUR caption, unchanged: no Gemini, no AI image."""
-    if not caption:
-        p.bot.send(f"📎 Put your caption after /{mode}, in the same message as the {what}. Example:\n"
-                   f"/{mode} Raaka trailer is out now! 🎬 #Raaka #Bollywood")
+def handle_exact(p, media: dict, what: str, mode: str, ig: str | None, fb: str | None) -> None:
+    """Your image/video and YOUR caption(s), unchanged: no Gemini, no AI image."""
+    if not ig and not fb:
+        p.bot.send(f"📎 Put your caption after the command, in the same message as the {what}. Examples:\n"
+                   "/direct Raaka trailer is out now! 🎬 #Raaka  (both)\n"
+                   "/ig Insta caption  (Instagram only)\n/fb Facebook caption  (Facebook only)\n"
+                   "/ig Insta caption\n/fb Facebook caption  (different caption on each)")
         return
     if media["size"] > MAX_DOWNLOAD:
         p.bot.send(f"⚠️ That {what} is {media['size'] / 1e6:.0f} MB. Telegram only lets bots download up to 20 MB. "
@@ -129,7 +164,7 @@ def handle_exact(p, media: dict, what: str, mode: str, caption: str) -> None:
     data = p.bot.download(media["file_id"])
     if media["kind"] == "photo":
         data = fit_for_instagram(data)
-    p.draft_exact(media["kind"], data, media["file_id"], caption, post_now=mode == "direct")
+    p.draft_exact(media["kind"], data, media["file_id"], post_now=mode == "direct", ig=ig, fb=fb)
 
 
 # ---------------------------------------------------------------- albums (several photos in one message)
@@ -181,7 +216,10 @@ def post_album(p, a: dict) -> None:
     if len(photos) > MAX_ALBUM:
         p.bot.send(f"ℹ️ Instagram carousels take up to {MAX_ALBUM} photos, so I used the first {MAX_ALBUM}.")
         photos = photos[:MAX_ALBUM]
-    mode, text = exact_mode(a.get("caption") or "")
+    mode, ig, fb = parse_exact(a.get("caption") or "")
+    text = "" if mode and not (ig or fb) else (ig or fb or "")
+    if not mode:
+        _, text = exact_mode(a.get("caption") or "")
     if not text:
         p.bot.send(f"📎 Got {len(photos)} photos but no caption. Send them again as one album with a caption on "
                    "one of them: /direct <caption> to post as is, or a link / a few words to get captions written.")
@@ -198,7 +236,7 @@ def post_album(p, a: dict) -> None:
     if len(data) == 1:
         data = data[0]
     if mode:
-        p.draft_exact("photo", data, ids, text, post_now=mode == "direct")
+        p.draft_exact("photo", data, ids, post_now=mode == "direct", ig=ig, fb=fb)
     else:
         from .commands import story_from_link
 
