@@ -92,7 +92,8 @@ class FakeNet:
         self.bridge_queue: list[dict] = []   # updates waiting in the bridge Worker
         self.bridge_acked: list[int] = []
         self.gemini_busy: set[str] = set()
-        self.tg_file = b""                    # bytes Telegram returns for a file download   # model names that answer 503 "high demand"
+        self.tg_file = b""
+        self.token_debug = {"is_valid": True, "expires_at": 0, "scopes": []}                    # bytes Telegram returns for a file download   # model names that answer 503 "high demand"
 
     def _id(self):
         self._ids += 1
@@ -155,6 +156,8 @@ class FakeNet:
         if "graph.facebook.com" in url:
             path = re.sub(r"^https://graph.facebook.com/v[\d.]+/", "", url)
             data = kw.get("data") or kw.get("params") or {}
+            if path.startswith("debug_token"):
+                return FakeResponse(200, {"data": self.token_debug})
             if data.get("fields") == "access_token":
                 return FakeResponse(200, {"access_token": "PAGE-TOKEN", "id": "page"})
             if path.endswith("/photos") and data.get("published") == "false" and data.get("access_token") != "PAGE-TOKEN":

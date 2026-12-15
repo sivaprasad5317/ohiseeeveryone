@@ -116,8 +116,10 @@ def run_checks(notify: bool = True) -> tuple[bool, list[str]]:
              "ok" if r.status_code == 200 else (r.json().get("error") or {}).get("message", "")[:150])
         r = http.request("GET", f"{base}/debug_token", params={"input_token": s.meta_token, "access_token": s.meta_token}, retries=1)
         dd = r.json().get("data", {})
-        exp = dd.get("expires_at")
-        line(bool(dd.get("is_valid")), "Meta token", "never expires" if exp == 0 else f"expires_at={exp}")
+        from .meta import token_health
+
+        good, detail = token_health(dd)
+        line(good, "Meta token", detail)
         scopes = set(dd.get("scopes") or [])
         need = {"pages_manage_posts", "pages_read_engagement", "instagram_basic", "instagram_content_publish",
                 "instagram_manage_insights"}

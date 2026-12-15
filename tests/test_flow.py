@@ -251,3 +251,32 @@ def test_wrong_ig_user_id_is_corrected_from_page(settings, net):
     settings.ig_user_id = ""
     settings._ig_checked = False  # normally checked once per run
     assert resolve_ig_user_id(settings) == "17841400000000001"
+
+
+
+def test_daily_token_check_warns_once(pipeline, net):
+    net.token_debug = {"is_valid": False, "error": {"message": "Error validating access token: Session has expired"}}
+    pipeline.step_token()
+    pipeline.step_token()  # same day: no second call
+    warns = [t for t in tg_texts(net) if "Meta token problem" in t]
+    assert len(warns) == 1 and "META_PAGE_TOKEN" in warns[0]
+    assert net.count("debug_token") == 1
+
+
+def test_expired_token_failure_explains_renewal(pipeline, net):
+    pipeline.s.dry_run = False
+    pipeline.step_fetch()
+    post = pipeline.step_draft()[0]
+    real = net.__call__
+
+    def route(method, url, **kw):
+        if "graph.facebook.com" in url and "debug_token" not in url:
+            net.calls.append((method, url, kw))
+            return FakeResponse(400, {"error": {"message": "Error validating access token: Session has expired",
+                                                "code": 190}})
+        return real(method, url, **kw)
+
+    http.TRANSPORT = route
+    pipeline.publish(post, force=True)
+    msg = [t for t in tg_texts(net) if "FAILED" in t][-1]
+    assert "Meta token has stopped working" in msg and f"/post {post['id']}" in msg

@@ -184,3 +184,15 @@ def test_old_drafts_are_trimmed_when_posting(pipeline, net):
     pipeline.publish(post, force=True)
     sent = [kw["data"]["caption"] for m, u, kw in net.calls if u.endswith("/media") and "caption" in (kw.get("data") or {})]
     assert sent and all(c.count("#") <= 5 for c in sent)
+
+
+
+def test_token_health():
+    from app.meta import token_health
+
+    now = 1_800_000_000
+    assert token_health({"is_valid": True, "expires_at": 0}, now) == (True, "never expires")
+    ok, txt = token_health({"is_valid": True, "expires_at": now + 3 * 86400}, now)
+    assert not ok and "3 days" in txt
+    ok, txt = token_health({"is_valid": False, "error": {"message": "Session has expired"}}, now)
+    assert not ok and "Session has expired" in txt

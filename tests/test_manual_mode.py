@@ -71,7 +71,7 @@ def test_unapproved_auto_draft_is_skipped_at_next_check(pipeline, net):
     assert first["state"] == "skipped"
     second = pipeline.store.rows("Posts")[1]
     assert second["state"] == "drafted" and "Jalwa" in second["title"] + str(pipeline.store.story(second["story_id"]))
-    assert net.count("graph.facebook.com") == 0       # nothing posted without approval
+    assert net.count(r"graph\.facebook\.com/v[\d.]+/(?!debug_token)") == 0  # nothing posted without approval
     assert any("wasn't approved" in t for t in tg_texts(net))
 
 
@@ -121,6 +121,7 @@ def test_quiet_run_costs_nothing(pipeline, net):
     from app.storage import Media
 
     pipeline.media = Media(pipeline.s, root=pipeline.media.root)
+    pipeline.store.set_cfg("last_token_check", f"{pipeline.now:%Y-%m-%d}")  # the once-a-day token check is done
     pipeline.run()
     assert net.count("generativelanguage|cloudflare|graph.facebook.com") == 0
     assert not pipeline.media.opened

@@ -137,6 +137,11 @@ Themes: `maroon_gold` (default), `teal_navy`, `neon`, `festive`. Size 1080×1350
 
 ## 🔧 Troubleshooting
 
+- **"Session has expired" / code 190:** your Meta token stopped working (it can also be cancelled by a Facebook
+  password change or "log out everywhere"). Make a new Page token (SETUP.md step 6: Explorer → Extend →
+  `me/accounts`), update the `META_PAGE_TOKEN` secret, send `/check`, then `/post <id>` for anything that failed.
+  The bot checks the token once a day and warns you a week before it expires.
+
 - **No 👀 on my messages:** instant control is off or broken. Run Actions → **telegram-setup** → `connect`
   again and read the log. `disconnect` switches back to the 15-minute schedule.
 - **"Couldn't start the bot on GitHub":** `GH_DISPATCH_TOKEN` expired or lacks *Actions: Read and write*. Make a new one.

@@ -31,6 +31,33 @@ def linked_ig_id(settings) -> str:
         return ""
 
 
+RENEW_HINT = ("Renew it: Graph API Explorer → new user token → Access Token Debugger → Extend → "
+              "GET me/accounts → copy your Page's access_token → GitHub secret META_PAGE_TOKEN (SETUP.md step 6).")
+
+
+def token_health(dd: dict, now: float | None = None, warn_days: int = 7) -> tuple[bool, str]:
+    """(ok, text) from a debug_token 'data' block. ok=False if invalid or expiring within warn_days."""
+    import datetime as _dt
+
+    now = time.time() if now is None else now
+    if not dd.get("is_valid"):
+        msg = str((dd.get("error") or {}).get("message") or "not valid")
+        return False, f"{msg[:160]}"
+    parts, ok = [], True
+    for key, what in (("expires_at", "expires"), ("data_access_expires_at", "data access expires")):
+        ts = int(dd.get(key) or 0)
+        if not ts:
+            if key == "expires_at":
+                parts.append("never expires")
+            continue
+        days = (ts - now) / 86400
+        when = _dt.datetime.fromtimestamp(ts, _dt.timezone.utc).strftime("%d %b %Y")
+        parts.append(f"{what} {when} ({days:.0f} days)")
+        if days < warn_days:
+            ok = False
+    return ok, ", ".join(parts)
+
+
 def page_token_for(settings) -> str:
     """The Page's own access token, fetched with META_PAGE_TOKEN ('' if Facebook won't give one)."""
     try:

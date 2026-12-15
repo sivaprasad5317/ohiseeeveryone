@@ -10,7 +10,7 @@ import time
 import traceback
 from datetime import datetime, timedelta
 
-from . import bridge, commands, ranker, scheduler, sources_ig, sources_rss
+from . import bridge, commands, http, ranker, scheduler, sources_ig, sources_rss
 from .composer import CardSpec, render_carousel
 from .composer.placeholder import stage
 from .models import limit_hashtags
@@ -365,6 +365,10 @@ class Pipeline:
             lines.append(f"📘 {post['fb_url']}")
         if errors:
             lines.append("⚠️ " + "\n⚠️ ".join(errors))
+            if any("code 190" in e for e in errors):  # expired / cancelled token
+                from .meta import RENEW_HINT
+
+                lines.append(f"🔑 Your Meta token has stopped working. {RENEW_HINT} Then send /post {post['id']}.")
         self.bot.send("\n".join(lines))
 
     # ---------------------------------------------------------------- run steps
@@ -458,6 +462,31 @@ class Pipeline:
             self.store.flush("Stories", "Posts", "Config")
         return made
 
+    def step_token(self) -> None:
+        """Once a day: is the Meta token still good? Warn a week before it expires, so posting never just stops."""
+        from .meta import RENEW_HINT, token_health
+
+        today = f"{self.now:%Y-%m-%d}"
+        if self.store.cfg("last_token_check") == today or not self.s.meta_token:
+            return
+        self.store.set_cfg("last_token_check", today)
+        self.usage.check("meta")
+        r = http.request("GET", f"https://graph.facebook.com/{self.s.graph_version}/debug_token",
+                         params={"input_token": self.s.meta_token, "access_token": self.s.meta_token},
+                         timeout=30, retries=1)
+        self.usage.add("meta")
+        try:
+            dd = (r.json() or {}).get("data") or {}
+        except ValueError:
+            return
+        if not dd and r.status_code < 500:  # debug_token itself refused: the token is dead
+            err = ((r.json() or {}).get("error") or {}).get("message", "")
+            dd = {"is_valid": False, "error": {"message": err}}
+        ok, detail = token_health(dd)
+        if not ok:
+            self.bot.send(f"🔑 Meta token problem: {detail}.\nInstagram/Facebook posting will fail until it's renewed.\n"
+                          + RENEW_HINT)
+
     def step_expire(self) -> None:
         for p in scheduler.expire(self.store, self.now):
             log.info("expired #%s", p["id"])
@@ -548,7 +577,7 @@ class Pipeline:
             self.settle_albums()
             return n
 
-        steps = (("telegram", telegram), ("fetch", fetch), ("draft", draft),
+        steps = (("telegram", telegram), ("token", self.step_token), ("fetch", fetch), ("draft", draft),
                  ("expire", self.step_expire), ("post", self.step_post))
         for name, fn in steps:
             try:
